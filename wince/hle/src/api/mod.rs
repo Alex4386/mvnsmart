@@ -2,8 +2,26 @@
 //! Owner: loader agent (may add helpers; must not change the signatures below).
 
 pub mod ordinals;
+pub mod ordinals_mangled;
 
 use crate::emu::Emu;
+
+/// Export name for (dll, ordinal): `ordinals::ordinal_name`, then the C++-mangled exports (operator new/delete,
+/// type_info, ...) that the generated table lacks. Use this instead of `ordinals::ordinal_name`.
+pub fn export_name(dll: &str, ordinal: u16) -> Option<&'static str> {
+    ordinals::ordinal_name(dll, ordinal).or_else(|| {
+        let (_, t) = ordinals_mangled::MANGLED_ORDINAL_TABLES.iter().find(|(d, _)| d.eq_ignore_ascii_case(dll))?;
+        t.binary_search_by_key(&ordinal, |e| e.0).ok().map(|i| t[i].1)
+    })
+}
+
+/// True if `name` is a known export of HLE DLL `dll` (lower-case with ".dll") in the ordinal tables.
+pub fn is_known_export(dll: &str, name: &str) -> bool {
+    ordinals::ORDINAL_TABLES
+        .iter()
+        .chain(ordinals_mangled::MANGLED_ORDINAL_TABLES)
+        .any(|(d, t)| d.eq_ignore_ascii_case(dll) && t.iter().any(|(_, n)| *n == name))
+}
 use crate::kernel::ThreadId;
 use std::collections::HashMap;
 
