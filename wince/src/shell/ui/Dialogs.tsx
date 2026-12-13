@@ -110,9 +110,10 @@ export function ExitDialog({ report, onClose }: { report: ExitReport | null; onC
           </DialogTitle>
           <DialogDescription className="break-words">{summary}</DialogDescription>
         </DialogHeader>
+        {/* Long lines wrap: one vertical scroll only, no sideways scrolling on a phone. */}
         {c && (
-          <div className="max-h-[50vh] min-w-0 overflow-auto overscroll-contain rounded-md border bg-muted/40">
-            <pre aria-label="Crash details" className="p-3 font-mono text-xs leading-snug select-text">
+          <div className="max-h-[50dvh] min-w-0 overflow-x-hidden overflow-y-auto overscroll-contain rounded-md border bg-muted/40">
+            <pre aria-label="Crash details" className="p-3 font-mono text-xs leading-snug break-all whitespace-pre-wrap select-text">
               {details}
             </pre>
           </div>

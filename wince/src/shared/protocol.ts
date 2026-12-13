@@ -123,7 +123,7 @@ export type HostDllSpec =
   | { name: string; data?: unknown; wasm: string };
 
 export type GpsProtocol = 'nmea' | 'sirf' | 'ubx';
-export type NmeaSentence = 'RMC' | 'GGA' | 'GSA' | 'GSV' | 'VTG';
+export type NmeaSentence = 'RMC' | 'GGA' | 'GSA' | 'GSV' | 'VTG' | 'ZDA';
 
 /** One serial device that carries GPS data. */
 export interface GpsOutput {

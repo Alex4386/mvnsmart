@@ -6,6 +6,7 @@ use super::serial::{read_plan, read_step, ReadStep};
 use super::SerialHandle;
 use crate::api::{ApiCall, ApiResult, ApiTable, WaitSpec};
 use crate::emu::Emu;
+use crate::platform::LogLevel;
 use crate::{kernel, mem};
 
 const DLL: &str = "coredll.dll";
@@ -28,6 +29,11 @@ pub fn register(t: &mut ApiTable) {
 /// CreateFileW on a serial device ("COMn:", or a GPS output device such as "GPD0:").
 pub fn open_port(emu: &mut Emu, c: &ApiCall, name: &str) -> ApiResult {
     let stream = emu.cfg.gps.stream_for(name);
+    match stream {
+        Some(_) => emu.log(LogLevel::Info, "serial", &format!("{name} opened: GPS data goes there")),
+        // Usually the program's GPS port: without an output set for it, it never sees a fix.
+        None => emu.log(LogLevel::Warn, "serial", &format!("{name} opened, but no GPS output is set for it (add {name} to the GPS outputs if the program reads GPS there)")),
+    }
     let id = emu.fs.serial.open(name, stream);
     let h = kernel::handle_alloc(emu, Box::new(SerialHandle { port: id }));
     c.set_last_error(emu, ERROR_SUCCESS);

@@ -7,6 +7,7 @@ use super::dib::DibInfo;
 use super::raster::{blit, fill_rect, Img, Pat};
 use super::surface::{rop_index, rop_uses_pat, rop_uses_src, Surf, SurfDesc};
 use crate::emu::Emu;
+use crate::platform::LogLevel;
 use crate::gwes::Rect;
 
 /// A rectangle given as origin + signed size; negative sizes mirror.
@@ -21,9 +22,9 @@ pub struct SRect {
 impl SRect {
     /// (normalised rect, mirrored x, mirrored y)
     pub fn norm(&self) -> (Rect, bool, bool) {
-        let (x, w, mx) = if self.w < 0 { (self.x + self.w, -self.w, true) } else { (self.x, self.w, false) };
-        let (y, h, my) = if self.h < 0 { (self.y + self.h, -self.h, true) } else { (self.y, self.h, false) };
-        (Rect::new(x, y, x + w, y + h), mx, my)
+        let (x, w, mx) = if self.w < 0 { (self.x.saturating_add(self.w), self.w.saturating_neg(), true) } else { (self.x, self.w, false) };
+        let (y, h, my) = if self.h < 0 { (self.y.saturating_add(self.h), self.h.saturating_neg(), true) } else { (self.y, self.h, false) };
+        (Rect::new(x, y, x.saturating_add(w), y.saturating_add(h)), mx, my)
     }
 }
 
@@ -40,6 +41,10 @@ pub fn read_bitmap(emu: &mut Emu, hbmp: u32, r: &Rect, bk_color: u32) -> Option<
         (b.desc.fmt.clone(), b.is_mono_ddb())
     };
     let (w, h) = (r.width(), r.height());
+    if i64::from(w.max(0)) * i64::from(h.max(0)) > MAX_BLIT_SOURCE_PIXELS {
+        emu.log(LogLevel::Debug, "gdi", &format!("blit source {w}x{h} is too large; the call fails"));
+        return None;
+    }
     let (px, inside) = with_bitmap(emu, hbmp, |s: &mut Surf| {
         let bounds = Rect::new(0, 0, s.w(), s.h());
         (s.extract(r.left, r.top, w, h), bounds.intersect(r) == *r)

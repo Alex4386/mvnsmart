@@ -239,8 +239,9 @@ export function settingsFromProfile(p: DeviceProfile): Partial<ShellSettings> {
   out.customWidth = w;
   out.customHeight = h;
   out.registrySeedText = entriesToText(p.registrySeed ?? []);
-  out.gpsOutputs = p.gpsOutputs ?? DEFAULT_SETTINGS.gpsOutputs;
-  out.gpsApi = p.gpsApi ?? DEFAULT_SETTINGS.gpsApi;
+  // A profile that says nothing about GPS keeps the ports set up now: clearing them would cut the program off.
+  if (p.gpsOutputs !== undefined) out.gpsOutputs = p.gpsOutputs;
+  if (p.gpsApi !== undefined) out.gpsApi = p.gpsApi;
   out.hostDllsText = hostDllsToText(p.hostDlls ?? []);
   out.profileScript = p.script ?? '';
   if (p.traceApi !== undefined) out.traceApi = p.traceApi;

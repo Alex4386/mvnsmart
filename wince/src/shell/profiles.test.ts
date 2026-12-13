@@ -53,10 +53,14 @@ describe('device profiles', () => {
     expect(toEmulatorConfig(back)).toEqual(toEmulatorConfig(s));
   });
 
-  it('resets device fields a profile leaves out and maps odd sizes to custom', () => {
+  it('resets device fields a profile leaves out, keeps the GPS setup, and maps odd sizes to custom', () => {
     const patch = settingsFromProfile({ screenWidth: 400, screenHeight: 234 });
-    expect(patch).toMatchObject({ resolution: 'custom', customWidth: 400, customHeight: 234, registrySeedText: '[]', gpsOutputs: [], gpsApi: false });
+    expect(patch).toMatchObject({ resolution: 'custom', customWidth: 400, customHeight: 234, registrySeedText: '[]' });
     expect('traceApi' in patch).toBe(false);
+    // No GPS in the profile: the ports configured now stay (clearing them silenced the program's GPS).
+    expect('gpsOutputs' in patch).toBe(false);
+    expect('gpsApi' in patch).toBe(false);
+    expect(settingsFromProfile({ gpsOutputs: [], gpsApi: false })).toMatchObject({ gpsOutputs: [], gpsApi: false });
   });
 
   it('replaces a saved profile with the same name', () => {

@@ -47,7 +47,7 @@ fn nmea_epoch_sentences() {
     let text = nmea::epoch(&fix(), &[]);
     let lines: Vec<&str> = text.split_terminator("\r\n").collect();
     let types: Vec<&str> = lines.iter().map(|l| &l[3..6]).collect();
-    assert_eq!(types, ["RMC", "GGA", "GSA", "GSV", "GSV", "GSV", "VTG"]);
+    assert_eq!(types, ["RMC", "GGA", "GSA", "GSV", "GSV", "GSV", "VTG", "ZDA"]);
     for l in &lines {
         let (body, cs) = l[1..].split_once('*').unwrap();
         assert_eq!(nmea::checksum(body), cs, "{l}");
@@ -55,6 +55,10 @@ fn nmea_epoch_sentences() {
     assert_eq!(lines[0].split('*').next().unwrap(), "$GPRMC,083015.25,A,3733.9780,N,12658.6740,E,19.44,90.0,170524,,,A");
     assert!(lines[1].starts_with("$GPGGA,083015.25,3733.9780,N,12658.6740,E,1,08,1.0,38.0,M,0.0,M,,*"));
     assert!(lines[6].starts_with("$GPVTG,90.0,T,,M,19.44,N,36.00,K,A*"));
+    assert_eq!(lines[7].split('*').next().unwrap(), "$GPZDA,083015.25,17,05,2024,00,00");
+    // Without a fix the receiver still reports its clock.
+    let none = nmea::zda(&Fix::none(fix().time_ms));
+    assert!(none.starts_with("$GPZDA,083015.25,17,05,2024,00,00*"));
     // Only the selected sentences, in the standard order.
     let some = nmea::epoch(&fix(), &[nmea::Sentence::Vtg, nmea::Sentence::Rmc]);
     assert!(some.starts_with("$GPRMC") && some.contains("$GPVTG") && !some.contains("GGA"));

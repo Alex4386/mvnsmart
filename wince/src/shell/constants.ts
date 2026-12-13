@@ -84,7 +84,7 @@ export const GPS_PROTOCOL_LABELS: Record<(typeof GPS_PROTOCOLS)[number], string>
   sirf: 'SiRF binary',
   ubx: 'u-blox UBX',
 };
-export const NMEA_SENTENCES = ['RMC', 'GGA', 'GSA', 'GSV', 'VTG'] as const;
+export const NMEA_SENTENCES = ['RMC', 'GGA', 'GSA', 'GSV', 'VTG', 'ZDA'] as const;
 
 export const REGISTRY_HIVES = ['HKEY_LOCAL_MACHINE', 'HKEY_CURRENT_USER', 'HKEY_CLASSES_ROOT', 'HKEY_USERS'];
 export const REG_TYPES = ['REG_SZ', 'REG_DWORD', 'REG_BINARY', 'REG_MULTI_SZ'] as const;

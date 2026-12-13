@@ -1,4 +1,4 @@
-//! NMEA 0183 output: $GPRMC, $GPGGA, $GPGSA, $GPGSV and $GPVTG per epoch (NMEA 2.3, with mode indicators).
+//! NMEA 0183 output: $GPRMC, $GPGGA, $GPGSA, $GPGSV, $GPVTG and $GPZDA per epoch (NMEA 2.3, with mode indicators).
 
 use super::fix::{Fix, Utc, MAX_CHANNELS, MS_TO_KMH, MS_TO_KNOTS};
 
@@ -13,6 +13,8 @@ const GSA_FIX_NONE: u32 = 1;
 const GSA_FIX_2D: u32 = 2;
 const GSA_FIX_3D: u32 = 3;
 const GSV_SATS_PER_SENTENCE: usize = 4;
+/// ZDA local zone hours / minutes: the times are UTC.
+const ZDA_LOCAL_ZONE: &str = "00";
 
 /// The sentences of one NMEA epoch.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -22,10 +24,12 @@ pub enum Sentence {
     Gsa,
     Gsv,
     Vtg,
+    /// Date and time: the receiver's clock, also without a fix (programs set or show the time from it).
+    Zda,
 }
 
 impl Sentence {
-    pub const ALL: [Sentence; 5] = [Sentence::Rmc, Sentence::Gga, Sentence::Gsa, Sentence::Gsv, Sentence::Vtg];
+    pub const ALL: [Sentence; 6] = [Sentence::Rmc, Sentence::Gga, Sentence::Gsa, Sentence::Gsv, Sentence::Vtg, Sentence::Zda];
 
     /// From the three-letter sentence type ("RMC", case-insensitive).
     pub fn parse(s: &str) -> Option<Sentence> {
@@ -35,6 +39,7 @@ impl Sentence {
             "GSA" => Sentence::Gsa,
             "GSV" => Sentence::Gsv,
             "VTG" => Sentence::Vtg,
+            "ZDA" => Sentence::Zda,
             _ => return None,
         })
     }
@@ -195,7 +200,22 @@ pub fn vtg(fix: &Fix) -> String {
     sentence(&body.join(","))
 }
 
-/// One epoch of the selected sentences (all when `only` is empty), in the order RMC, GGA, GSA, GSV..., VTG.
+/// $GPZDA,hhmmss.ss,dd,mm,yyyy,zh,zm: UTC with the four-digit year; the local zone fields are 00 (UTC).
+pub fn zda(fix: &Fix) -> String {
+    let t = utc(fix);
+    let body = [
+        format!("{TALKER}ZDA"),
+        time_field(&t),
+        format!("{:02}", t.day),
+        format!("{:02}", t.month),
+        format!("{:04}", t.year),
+        ZDA_LOCAL_ZONE.into(),
+        ZDA_LOCAL_ZONE.into(),
+    ];
+    sentence(&body.join(","))
+}
+
+/// One epoch of the selected sentences (all when `only` is empty), in the order RMC, GGA, GSA, GSV..., VTG, ZDA.
 pub fn epoch(fix: &Fix, only: &[Sentence]) -> String {
     let want = |s: Sentence| only.is_empty() || only.contains(&s);
     let mut out = String::new();
@@ -209,6 +229,7 @@ pub fn epoch(fix: &Fix, only: &[Sentence]) -> String {
             Sentence::Gsa => out += &gsa(fix),
             Sentence::Gsv => gsv(fix).iter().for_each(|g| out += g),
             Sentence::Vtg => out += &vtg(fix),
+            Sentence::Zda => out += &zda(fix),
         }
     }
     out

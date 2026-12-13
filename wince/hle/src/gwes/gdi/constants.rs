@@ -325,3 +325,7 @@ pub const ERROR_NOT_SUPPORTED: u32 = 50;
 
 /// First GDI handle value; GDI handles are a separate table from kernel handles, 4 apart.
 pub const GDI_HANDLE_BASE: u32 = 0x0880_0000;
+
+/// Largest blit source rectangle read in one piece, in pixels (256 MB of 32-bit pixels). A bigger one fails the
+/// call, as on Windows, where the temporary bitmap for it cannot be allocated (Wine's GdiTransparentBlt likewise).
+pub const MAX_BLIT_SOURCE_PIXELS: i64 = 1 << 26;

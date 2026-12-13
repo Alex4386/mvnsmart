@@ -20,7 +20,7 @@ pub use fix::Fix;
 /// What a GPS output device speaks.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Protocol {
-    /// NMEA 0183 sentences; empty = all (RMC, GGA, GSA, GSV, VTG).
+    /// NMEA 0183 sentences; empty = all (RMC, GGA, GSA, GSV, VTG, ZDA).
     Nmea { sentences: Vec<nmea::Sentence> },
     /// SiRF binary: MID 41 Geodetic Navigation Data.
     Sirf,

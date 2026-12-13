@@ -27,6 +27,7 @@ function fakeGeo(secure = true) {
     calls,
     grant: () => pending?.ok(POSITION),
     deny: () => pending?.err(DENIED),
+    timeout: () => pending?.err({ ...DENIED, code: 3, message: 'Timeout expired' }),
   };
 }
 
@@ -47,6 +48,17 @@ describe('location permission', () => {
     expect(gps.status().permission).toBe('granted');
     gps.requestPermission(); // the panel button always asks
     expect(g.calls.filter((c) => c === 'get')).toHaveLength(2);
+    gps.dispose();
+  });
+
+  it('restarts the watch when the one-off request times out (access was given, no fix yet)', () => {
+    const g = fakeGeo();
+    const gps = new GpsController(() => undefined);
+    gps.setMode('browser');
+    gps.userGesture();
+    g.timeout();
+    expect(g.calls).toEqual(['watch', 'get', 'clear', 'watch']);
+    expect(gps.status().permission).toBe('granted');
     gps.dispose();
   });
 

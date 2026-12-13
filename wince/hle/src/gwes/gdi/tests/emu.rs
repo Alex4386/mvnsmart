@@ -134,6 +134,24 @@ fn transparent_image_keys_colour_from_bitmap_or_dc() {
 }
 
 #[test]
+fn transparent_image_with_a_huge_rectangle_fails_instead_of_aborting() {
+    // Seen from a program drawing an off-screen marker: millions of pixels each way (w * h overflows i32).
+    let (mut emu, _) = emu();
+    let scr = screen_dc(&mut emu);
+    gdi::fill_rect(&mut emu, scr, Rect::new(0, 0, 10, 10), 0x00FF00);
+    let bm = bitmap(&mut emu, 2, 1, PixFmt::rgb565());
+    let (w, h) = (8_399_016, 8_553_440);
+    let dst = SRect { x: -4_199_278, y: -4_276_680, w, h };
+    assert!(!transparent_image(&mut emu, scr, dst, bm, SRect { x: 0, y: 0, w, h }, 0xFF00FF));
+    assert_eq!(screen_px(&mut emu, 0, 0), 0x07E0); // nothing drawn
+    // Extreme origins and sizes do not overflow either.
+    let edge = SRect { x: i32::MAX - 1, y: i32::MIN + 1, w: -i32::MAX, h: i32::MAX };
+    assert!(!transparent_image(&mut emu, scr, edge, bm, edge, 0xFF00FF));
+    // An ordinary call still works afterwards.
+    assert!(transparent_image(&mut emu, scr, SRect { x: 0, y: 0, w: 2, h: 1 }, bm, SRect { x: 0, y: 0, w: 2, h: 1 }, 0xFF00FF));
+}
+
+#[test]
 fn save_restore_and_deferred_delete() {
     let (mut emu, _) = emu();
     let dc = create_memory_dc(&mut emu);

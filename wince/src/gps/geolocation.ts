@@ -90,23 +90,34 @@ export class GeolocationSource {
   }
 
   /**
-   * Asks again from a user gesture with a one-off position request (which prompts). Only once that succeeds is the
-   * watch restarted (a watch ends at a permission error): restarting it alongside would race the open prompt.
+   * Asks again from a user gesture with a one-off position request (which prompts). Once the prompt is answered
+   * with access, the watch is restarted: the one started without a gesture may never be answered (Safari). That is
+   * also the case when the one-off request itself fails with a timeout or no position, since the browser only
+   * measures after access was given. Restarting it alongside the request would race the open prompt.
    */
   request(): void {
     if (!GeolocationSource.supported() || insecurePage()) return;
+    const restartWatch = () => {
+      if (this.watchId !== null) navigator.geolocation.clearWatch(this.watchId);
+      this.watchId = null;
+      this.start();
+    };
     navigator.geolocation.getCurrentPosition(
       (p) => {
-        if (this.watchId !== null) navigator.geolocation.clearWatch(this.watchId);
-        this.watchId = null;
-        this.start();
+        restartWatch();
         // After the restart, which reports 'unknown' where the Permissions API is missing.
         this.cb.onFix(fixFromPosition(p));
         this.cb.onPermission('granted');
       },
       (e) => {
+        if (e.code === e.PERMISSION_DENIED) {
+          this.cb.onError(errorText(e));
+          this.cb.onPermission('denied');
+          return;
+        }
+        restartWatch();
         this.cb.onError(errorText(e));
-        if (e.code === e.PERMISSION_DENIED) this.cb.onPermission('denied');
+        this.cb.onPermission('granted');
       },
       { enableHighAccuracy: true, maximumAge: 0, timeout: 30_000 },
     );

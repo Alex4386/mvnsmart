@@ -32,7 +32,7 @@ struct OutputJson {
     /// "nmea" (default), "sirf" or "ubx".
     #[serde(default)]
     protocol: Option<String>,
-    /// NMEA only: sentence types to send ("RMC", "GGA", "GSA", "GSV", "VTG"); missing = all.
+    /// NMEA only: sentence types to send ("RMC", "GGA", "GSA", "GSV", "VTG", "ZDA"); missing = all.
     #[serde(default)]
     sentences: Option<Vec<String>>,
 }

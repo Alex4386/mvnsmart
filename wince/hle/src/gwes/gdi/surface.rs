@@ -127,16 +127,18 @@ impl<'a> Surf<'a> {
     }
     /// Native pixels of a rectangle (row-major, clipped to the surface; outside pixels read 0).
     pub fn extract(&self, x0: i32, y0: i32, w: i32, h: i32) -> Vec<u32> {
-        let mut out = vec![0u32; (w.max(0) * h.max(0)) as usize];
-        for y in 0..h {
-            let sy = y0 + y;
-            if sy < 0 || sy >= self.h() {
+        // usize arithmetic: w * h overflows i32 for large rectangles (callers bound the area).
+        let (wu, hu) = (w.max(0) as usize, h.max(0) as usize);
+        let mut out = vec![0u32; wu * hu];
+        for y in 0..hu {
+            let sy = i64::from(y0) + y as i64;
+            if sy < 0 || sy >= i64::from(self.h()) {
                 continue;
             }
-            for x in 0..w {
-                let sx = x0 + x;
-                if sx >= 0 && sx < self.w() {
-                    out[(y * w + x) as usize] = self.get(sx, sy);
+            for x in 0..wu {
+                let sx = i64::from(x0) + x as i64;
+                if sx >= 0 && sx < i64::from(self.w()) {
+                    out[y * wu + x] = self.get(sx as i32, sy as i32);
                 }
             }
         }
