@@ -17,6 +17,7 @@ import {
   ZOOM_OPTIONS,
   type ZoomOption,
 } from './constants';
+import { validateHostDlls } from './host-dlls';
 
 export interface ShellSettings {
   /** A RESOLUTION_PRESETS id or RESOLUTION_CUSTOM. */
@@ -29,6 +30,10 @@ export interface ShellSettings {
   gpsApi: boolean;
   /** Raw JSON text of a RegistrySeedEntry[] (kept as typed so invalid drafts are not lost). */
   registrySeedText: string;
+  /** Raw JSON text of a HostDllSpec[] (kept as typed so invalid drafts are not lost). */
+  hostDllsText: string;
+  /** Source of the applied profile script (its host DLLs run in the worker); "" = none. */
+  profileScript: string;
   traceApi: boolean;
   zoom: ZoomOption;
   gpsMode: GpsMode;
@@ -37,6 +42,11 @@ export interface ShellSettings {
   waypointsText: string;
   speedKmh: number;
   loopRoute: boolean;
+  /**
+   * Archives at a URL (zip, 7z): read them on demand with HTTP Range requests (true), or download the whole archive
+   * into a Blob first and mount it like a local file (false).
+   */
+  streamArchives: boolean;
 }
 
 export const DEFAULT_SETTINGS: ShellSettings = {
@@ -46,6 +56,8 @@ export const DEFAULT_SETTINGS: ShellSettings = {
   gpsOutputs: [],
   gpsApi: false,
   registrySeedText: '[]',
+  hostDllsText: '[]',
+  profileScript: '',
   traceApi: false,
   zoom: 'fit',
   gpsMode: 'off',
@@ -55,6 +67,7 @@ export const DEFAULT_SETTINGS: ShellSettings = {
   waypointsText: '37.5663, 126.9779\n37.5710, 126.9769\n37.5702, 126.9831\n37.5663, 126.9779',
   speedKmh: 40,
   loopRoute: true,
+  streamArchives: true,
 };
 
 export function resolveResolution(s: ShellSettings): { width: number; height: number } {
@@ -161,6 +174,7 @@ export function sanitizeGpsOutputs(raw: unknown): GpsOutput[] {
 export function toEmulatorConfig(s: ShellSettings): EmulatorConfig {
   const { width, height } = resolveResolution(s);
   const seed = validateRegistrySeed(s.registrySeedText);
+  const dlls = validateHostDlls(s.hostDllsText);
   return {
     screenWidth: width,
     screenHeight: height,
@@ -168,6 +182,8 @@ export function toEmulatorConfig(s: ShellSettings): EmulatorConfig {
     gpsOutputs: sanitizeGpsOutputs(s.gpsOutputs),
     gpsApi: s.gpsApi,
     traceApi: s.traceApi,
+    ...(dlls.ok && dlls.dlls.length ? { hostDlls: dlls.dlls } : {}),
+    ...(s.profileScript.trim() ? { profileScript: s.profileScript } : {}),
   };
 }
 

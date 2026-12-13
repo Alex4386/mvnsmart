@@ -33,11 +33,13 @@ pub struct Config {
     pub gps: gps::GpsConfig,
     /// Log every HLE call (slow).
     pub trace_api: bool,
+    /// OEM DLLs of the device (host_dll.rs).
+    pub host_dlls: Vec<crate::host_dll::HostDll>,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Config { screen_width: 320, screen_height: 240, registry_seed: Vec::new(), gps: gps::GpsConfig::default(), trace_api: false }
+        Config { screen_width: 320, screen_height: 240, registry_seed: Vec::new(), gps: gps::GpsConfig::default(), trace_api: false, host_dlls: Vec::new() }
     }
 }
 
@@ -86,12 +88,15 @@ pub struct Emu {
     pub gdi: gwes::gdi::GdiState,
     pub crt: crt::CrtState,
     pub gps: gps::GpsState,
+    /// Runs plugin-form Config::host_dlls exports (None: they fail with ERROR_PROC_NOT_FOUND).
+    pub host_dlls: Option<Box<dyn crate::host_dll::HostDlls>>,
 }
 
 impl Emu {
     pub fn new(plat: Box<dyn Platform>, cfg: Config) -> Emu {
         let mut api = ApiTable::default();
         api::register_all(&mut api);
+        let host_names = crate::host_dll::register(&mut api, &cfg.host_dlls);
         let mut emu = Emu {
             core: Core::new(),
             plat,
@@ -104,14 +109,22 @@ impl Emu {
             gdi: Default::default(),
             crt: Default::default(),
             gps: Default::default(),
+            host_dlls: None,
         };
+        emu.loader.host_dlls = host_names;
         kernel::init(&mut emu);
         loader::init(&mut emu);
         crt::init(&mut emu);
         fs::init(&mut emu);
+        crate::host_dll::install_images(&mut emu);
         gwes::gdi::init(&mut emu);
         gwes::user::init(&mut emu);
         emu
+    }
+
+    /// Installs the implementation of the plugin-form host DLLs.
+    pub fn set_host_dlls(&mut self, host: Box<dyn crate::host_dll::HostDlls>) {
+        self.host_dlls = Some(host);
     }
 
     pub fn log(&mut self, level: LogLevel, source: &str, msg: &str) {

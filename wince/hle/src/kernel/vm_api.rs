@@ -16,6 +16,8 @@ pub fn register(t: &mut ApiTable) {
     t.def(D, "VirtualProtect", virtual_protect);
     t.def(D, "VirtualQuery", virtual_query);
     t.def(D, "GlobalMemoryStatus", global_memory_status);
+    t.def(D, "GetSystemMemoryDivision", get_system_memory_division);
+    t.def(D, "SetSystemMemoryDivision", set_system_memory_division);
     t.def(D, "IsBadReadPtr", is_bad_read_ptr);
     t.def(D, "IsBadWritePtr", is_bad_write_ptr);
 }
@@ -245,6 +247,28 @@ fn global_memory_status(emu: &mut Emu, c: &mut ApiCall) -> ApiResult {
     let bytes: Vec<u8> = vals.iter().flat_map(|v| v.to_le_bytes()).collect();
     mem::write(emu, p, &bytes);
     ApiResult::Void
+}
+
+/// GetSystemMemoryDivision(lpdwStorePages, lpdwRamPages, lpdwPageSize): the object store lives on the host, so the
+/// store share is the fixed object-store size and program RAM is TOTAL_PHYS.
+fn get_system_memory_division(emu: &mut Emu, c: &mut ApiCall) -> ApiResult {
+    let (store, ram, page) = (c.arg(emu, 0), c.arg(emu, 1), c.arg(emu, 2));
+    if store == 0 || ram == 0 || page == 0 {
+        c.set_last_error(emu, ERROR_INVALID_PARAMETER);
+        return ApiResult::Ret(0);
+    }
+    mem::w32(emu, store, OBJECT_STORE_PAGES);
+    mem::w32(emu, ram, TOTAL_PHYS / PAGE);
+    mem::w32(emu, page, PAGE);
+    ApiResult::Ret(1)
+}
+
+/// SetSystemMemoryDivision(dwStorePages): store and program memory are not carved from one pool here, so any
+/// request is accepted as applied immediately (SYSMEM_CHANGED); program RAM stays TOTAL_PHYS.
+fn set_system_memory_division(emu: &mut Emu, c: &mut ApiCall) -> ApiResult {
+    let pages = c.arg(emu, 0);
+    emu.log(crate::platform::LogLevel::Debug, "kernel", &format!("SetSystemMemoryDivision({pages} store pages): accepted"));
+    ApiResult::Ret(SYSMEM_CHANGED)
 }
 
 fn is_bad_read_ptr(emu: &mut Emu, c: &mut ApiCall) -> ApiResult {

@@ -1,6 +1,6 @@
 /** Profile files: finding wince-profile.json at the root of a mount, reading it, and saving a profile as a download. */
 import { inflateSync } from 'fflate';
-import type { MountFile, RemoteZipEntry } from '../shared/protocol';
+import { type MountFile, type RemoteZipEntry, mountFileInfo } from '../shared/protocol';
 import {
   HTTP_OK,
   HTTP_PARTIAL_CONTENT,
@@ -11,12 +11,13 @@ import {
   ZIP_METHOD_DEFLATE,
   ZIP_METHOD_STORED,
 } from '../host/constants';
-import { MAX_PROFILE_BYTES, PROFILE_FILE_NAME } from './constants';
+import { MAX_PROFILE_BYTES, PROFILE_FILE_NAME, PROFILE_SCRIPT_NAME } from './constants';
 import type { CollectedFolder } from './mount';
 
-/** The profile file at the root of a collected folder, if any. */
+/** The profile file at the root of a collected folder, if any (the script one first). */
 export function findProfileFile(folder: CollectedFolder): MountFile | null {
-  return folder.files.find((f) => f.path.toLowerCase() === PROFILE_FILE_NAME) ?? null;
+  const at = (n: string) => folder.files.find((f) => f.path.toLowerCase() === n);
+  return at(PROFILE_SCRIPT_NAME) ?? at(PROFILE_FILE_NAME) ?? null;
 }
 
 async function fetchRange(url: string, start: number, end: number): Promise<Uint8Array> {
@@ -41,11 +42,17 @@ async function readRemote(e: RemoteZipEntry): Promise<Uint8Array> {
   throw new Error(`Unsupported compression method ${String(e.method)}`);
 }
 
-/** The text of a mount file (a picked File or a remote zip entry). */
+async function readBytes(f: MountFile): Promise<Uint8Array> {
+  if (f.file) return new Uint8Array(await f.file.arrayBuffer());
+  if (f.remote) return readRemote(f.remote);
+  const { read7zEntry } = await import('./archive/sevenzip');
+  return read7zEntry(f.sevenZip);
+}
+
+/** The text of a mount file (a picked File, a remote zip entry or a 7z entry). */
 export async function readMountText(f: MountFile): Promise<string> {
-  const size = f.file ? f.file.size : f.remote.size;
-  if (size > MAX_PROFILE_BYTES) throw new Error(`${f.path} is too large for a profile`);
-  const bytes = f.file ? new Uint8Array(await f.file.arrayBuffer()) : await readRemote(f.remote);
+  if (mountFileInfo(f).size > MAX_PROFILE_BYTES) throw new Error(`${f.path} is too large for a profile`);
+  const bytes = await readBytes(f);
   return new TextDecoder().decode(bytes);
 }
 

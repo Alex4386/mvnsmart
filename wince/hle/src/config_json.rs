@@ -1,11 +1,12 @@
 //! `EmulatorConfig` (wince/src/shared/protocol.ts) JSON -> `Config`. The same document is a device profile
-//! (`wince-profile.json`): screen size, registry seed and GPS outputs of a device.
+//! (`wince-profile.json`): screen size, registry seed, GPS outputs and host DLLs of a device.
 //! Every field is optional; missing ones take `Config::default()` values.
 
 use serde::Deserialize;
 use serde_json::Value;
 use crate::emu::{Config, RegSeed, RegSeedData};
 use crate::gps::{self, nmea::Sentence, GpsConfig, Output, Protocol};
+use crate::host_dll::{self, HostDll, HostDllKind};
 
 /// Every field may be missing or null (a `Partial<EmulatorConfig>` from JS); both mean "default".
 #[derive(Deserialize, Default)]
@@ -19,6 +20,9 @@ struct ConfigJson {
     gps_outputs: Option<Vec<OutputJson>>,
     gps_api: Option<bool>,
     trace_api: Option<bool>,
+    /// OEM DLLs of the device: {"name", "image": base64} or a plugin {"name", "exports": {...} | [...]}. Other fields
+    /// (plugin code and data) are the host's business.
+    host_dlls: Option<Vec<Value>>,
 }
 
 #[derive(Deserialize)]
@@ -67,6 +71,13 @@ pub fn parse_config(json: &[u8]) -> Result<Config, String> {
     }
     cfg.gps = gps_config(j.gps_outputs, j.gps_ports.unwrap_or_default(), j.gps_api.unwrap_or(false))?;
     cfg.trace_api = j.trace_api.unwrap_or(false);
+    for d in j.host_dlls.unwrap_or_default() {
+        let dll = parse_host_dll(&d).map_err(|e| format!("config: hostDlls: {e}"))?;
+        if cfg.host_dlls.iter().any(|h| h.name == dll.name) {
+            return Err(format!("config: hostDlls: {} is listed twice", dll.name));
+        }
+        cfg.host_dlls.push(dll);
+    }
     for s in j.registry_seed.unwrap_or_default() {
         let value = s.value.unwrap_or_default();
         if s.key.is_empty() {
@@ -186,4 +197,38 @@ fn parse_hex(s: &str) -> Result<Vec<u8>, String> {
             }
         })
         .collect()
+}
+
+/// {"name": "x.dll", "image": base64} (the DLL file) or {"name": "x.dll", "exports": {"Fn": ...} | ["Fn", ...]} (a
+/// plugin: only the export names matter here). {"name", "wasm": base64} is a WebAssembly plugin: the browser host
+/// lists its exports; elsewhere it is a DLL without exports.
+fn parse_host_dll(v: &Value) -> Result<HostDll, String> {
+    let raw = v.get("name").and_then(Value::as_str).ok_or("every entry needs a \"name\"")?;
+    let name = host_dll::normalize_name(raw).ok_or(format!("{raw:?} is not a DLL file name like \"oem.dll\""))?;
+    if crate::loader::modules::hle_dll(&name).is_some() {
+        return Err(format!("{name} is built into the emulator"));
+    }
+    let kind = match (v.get("image"), v.get("exports")) {
+        (None, None) if v.get("wasm").is_some_and(Value::is_string) => HostDllKind::Plugin(Vec::new()),
+        (Some(img), None) => {
+            let bytes = img.as_str().and_then(host_dll::base64_decode).ok_or(format!("{name}: \"image\" must be base64"))?;
+            if !bytes.starts_with(b"MZ") {
+                return Err(format!("{name}: \"image\" is not a DLL (no MZ header)"));
+            }
+            HostDllKind::Image(bytes)
+        }
+        (None, Some(ex)) => {
+            let names: Vec<String> = match ex {
+                Value::Object(m) => m.keys().cloned().collect(),
+                Value::Array(a) => a.iter().map(|x| x.as_str().map(str::to_string).ok_or(format!("{name}: \"exports\" must list names"))).collect::<Result<_, _>>()?,
+                _ => return Err(format!("{name}: \"exports\" must be an object or an array of names")),
+            };
+            if let Some(bad) = names.iter().find(|n| n.is_empty() || n.chars().any(char::is_control)) {
+                return Err(format!("{name}: bad export name {bad:?}"));
+            }
+            HostDllKind::Plugin(names)
+        }
+        _ => return Err(format!("{name}: give one of \"image\", \"exports\" or \"wasm\" (a \"path\" is read by the native runner)")),
+    };
+    Ok(HostDll { name, kind })
 }

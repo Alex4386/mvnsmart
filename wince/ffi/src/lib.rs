@@ -20,6 +20,8 @@ pub mod capi;
 pub mod wasm_api;
 #[cfg(target_arch = "wasm32")]
 pub mod wasm_host;
+#[cfg(target_arch = "wasm32")]
+pub mod wasm_hostdll;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use capi::WceEmu;

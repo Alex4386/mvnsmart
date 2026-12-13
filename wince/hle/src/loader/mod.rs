@@ -28,6 +28,8 @@ pub struct LoaderState {
     exe: Option<u32>,
     thunks: thunks::ThunkTable,
     seq: u32,
+    /// Names of the plugin-form Config::host_dlls, in order (their pseudo-modules follow the HLE DLLs' handles).
+    pub(crate) host_dlls: Vec<&'static str>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -108,7 +110,11 @@ pub fn load_library_ex(emu: &mut Emu, path: &str, flags: u32) -> Result<u32, u32
     let h = match modules::load_by_name(emu, path, None, &mut ctx, resolve) {
         Ok(h) => h,
         Err(e) => {
-            emu.log(LogLevel::Warn, LOG_SRC, &format!("LoadLibrary({path}) failed: {}", e.msg));
+            // Probing for a DLL that is not there (optional resource DLLs, drivers that live in a device's ROM) is
+            // ordinary; a DLL that exists but cannot be loaded (bad image, missing dependency) is worth a warning.
+            let absent = e.code == ERROR_MOD_NOT_FOUND && modules::search(emu, path, None).is_none();
+            let level = if absent { LogLevel::Info } else { LogLevel::Warn };
+            emu.log(level, LOG_SRC, &format!("LoadLibrary({path}) failed: {}", e.msg));
             return Err(e.code);
         }
     };

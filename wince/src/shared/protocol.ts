@@ -40,8 +40,45 @@ export interface RemoteZipEntry {
   mtime: number;
 }
 
+/**
+ * A 7z archive whose files are extracted on demand (host/sevenzip-reader.ts): a local File, or a URL read with HTTP
+ * Range requests. 7z archives are usually solid, so a file is decoded together with the files before it in its block.
+ */
+export interface SevenZipArchive {
+  /** Identifies the archive across its entries (they are cloned separately). */
+  id: string;
+  name: string;
+  size: number;
+  url?: string;
+  file?: File;
+}
+
+/** A file inside a SevenZipArchive. */
+export interface SevenZipEntry {
+  archive: SevenZipArchive;
+  /** Path inside the archive, as 7-Zip lists it ('/' separators). */
+  path: string;
+  /** Position in the archive's listing; files of a solid block are decoded in this order. */
+  index: number;
+  /** Solid block (folder) number. */
+  block: number;
+  size: number;
+  /** ms since the Unix epoch */
+  mtime: number;
+}
+
 /** One file of a mounted folder. `path` uses '/' separators and is relative to the mount root. */
-export type MountFile = { path: string; file: File; remote?: undefined } | { path: string; file?: undefined; remote: RemoteZipEntry };
+export type MountFile =
+  | { path: string; file: File; remote?: undefined; sevenZip?: undefined }
+  | { path: string; file?: undefined; remote: RemoteZipEntry; sevenZip?: undefined }
+  | { path: string; file?: undefined; remote?: undefined; sevenZip: SevenZipEntry };
+
+/** Size and mtime of a mount file, whatever backs it. */
+export function mountFileInfo(f: MountFile): { size: number; mtime: number } {
+  if (f.file) return { size: f.file.size, mtime: f.file.lastModified };
+  if (f.remote) return { size: f.remote.size, mtime: f.remote.mtime };
+  return { size: f.sevenZip.size, mtime: f.sevenZip.mtime };
+}
 
 export interface MountSpec {
   /** CE path the folder appears at, e.g. "\\Storage Card". */
@@ -65,7 +102,24 @@ export interface EmulatorConfig {
   gpsApi: boolean;
   /** Log every HLE call. Very slow. */
   traceApi: boolean;
+  /** DLLs the device has that are not part of CE (OEM drivers, ...). */
+  hostDlls?: HostDllSpec[];
+  /** Source of the profile script (shared/profile-script.ts) whose `hostDlls` are added to these. */
+  profileScript?: string;
 }
+
+/**
+ * A host DLL. name: its file name ("oem.dll"). One of:
+ * - image: the DLL file, base64. Placed in \Windows.
+ * - exports: JavaScript plugin; export name -> source of `(ctx, a0, a1, ...) => number | { ret, lastError }`
+ *   (ctx: data, mem, setLastError, log; see host/host-dlls.ts). An empty source declares the export only.
+ * - wasm: WebAssembly plugin, base64; its exported functions are the exports (imports: host/host-dlls.ts).
+ * data: plugin data (ctx.data for JS; data_size/data_read for wasm, as JSON unless it is a string).
+ */
+export type HostDllSpec =
+  | { name: string; image: string }
+  | { name: string; data?: unknown; exports: Record<string, string> }
+  | { name: string; data?: unknown; wasm: string };
 
 export type GpsProtocol = 'nmea' | 'sirf' | 'ubx';
 export type NmeaSentence = 'RMC' | 'GGA' | 'GSA' | 'GSV' | 'VTG';
@@ -142,6 +196,8 @@ export type FromWorker =
   | { type: 'wave'; op: 'open'; id: number; channels: number; rate: number }
   | { type: 'wave'; op: 'data'; id: number; pcm: ArrayBuffer }
   | { type: 'wave'; op: 'reset' | 'close'; id: number }
+  /** A long blocking operation (extracting from a 7z archive) is in progress; null when it ends. */
+  | { type: 'busy'; text: string | null }
   /** About once a second while running: mips and apiCalls as reported by the emulator, frames = presents in the last second. */
   | { type: 'stats'; mips: number; frames: number; apiCalls: number }
   | { type: 'crash'; reason: string; pc: number; regs: number[]; backtrace: string[] };

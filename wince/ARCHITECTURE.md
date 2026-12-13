@@ -133,6 +133,8 @@ void    wce_emu_stop(WceEmu *);
 - `wce_emu_list(emu, path_ptr, path_len, out_ptr, out_cap) -> i32`
 - `wce_emu_stop(emu)`
 - `wce_emu_free(emu)`
+- `wce_guest_read(addr, ptr, len) -> i32` / `wce_guest_write(addr, ptr, len) -> i32`: guest memory, valid only
+  inside `host_call`. 1 = done, 0 = unmapped (or read-only).
 - `memory`
 
 **Imports**, from module `"wce_host"`. All strings are UTF-8. "Needed-length" calls return the bytes required. When
@@ -164,11 +166,29 @@ that exceeds the capacity, Rust grows its buffer and calls again.
 | `wave_reset` / `wave_close` | `(id)` | reset drops everything queued or playing |
 | `font_metrics` | `(face_ptr, face_len, height, weight, italic, out_ptr)` | writes 5 i32: ascent, descent, internal_leading, avg_char_width, max_char_width |
 | `font_glyph` | `(face_ptr, face_len, height, weight, italic, ch u32, out_ptr, out_cap) -> i32` | -1 = none; else needed size `20 + w*h`: header 5 i32 (width, height, left, top, advance), then alpha bytes |
+| `host_call` | `(dll_ptr, dll_len, name_ptr, name_len, args_ptr, out_ptr) -> i32` | a plugin host DLL export: args = 8 u32 (R0..R3, then stack words); -1 = not implemented; else writes `u32 ret, u32 last_error` at out, 1 = set last_error, 0 = leave it |
 | `emit` | `(json_ptr, json_len)` | `{"type":"state","state":"running|exited|crashed|idle","detail"}`, `{"type":"crash","reason","pc","regs":[17],"backtrace":[..]}`, `{"type":"stats","mips","frames","apiCalls"}` |
 
 The config JSON is `EmulatorConfig` from `src/shared/protocol.ts`:
-`{screenWidth, screenHeight, registrySeed: [{key, value, type, data}], gpsOutputs: [{device, protocol, sentences?}], gpsApi, traceApi}` (`gpsPorts: ["COM1:"]` is still read as
+`{screenWidth, screenHeight, registrySeed: [{key, value, type, data}], gpsOutputs: [{device, protocol, sentences?}], gpsApi, traceApi, hostDlls?, profileScript?}` (`gpsPorts: ["COM1:"]` is still read as
 NMEA outputs).
+
+**Host DLLs** (`hostDlls`): DLLs a device has that are not part of CE (OEM drivers and libraries), as
+`{name, image}` (the DLL file, base64; placed in `\Windows` and loaded like any DLL) or a plugin, `{name, data?, exports}`
+(JavaScript: export name -> function source, called as `(ctx, a0, a1, ...)`) or `{name, data?, wasm}` (a WebAssembly
+module whose function exports are the DLL's exports; imports `env.mem_read/mem_write/set_last_error/data_size/data_read/log`).
+The worker (`src/host/host-dlls.ts`) compiles plugins and passes them to Rust as `{name, exports: [names]}`: the loader
+falls back to such a DLL when the name is not on disk, and each export is a thunk that calls `host_call` synchronously.
+The native runner also takes `{name, path}` (a file relative to the profile). Stream drivers in any host DLL work through
+the device manager: `RegisterDevice` loads the DLL and calls `XXX_Init`; `CreateFile("XXXn:")` -> `XXX_Open`;
+`ReadFile`/`WriteFile`/`DeviceIoControl` -> `XXX_Read`/`XXX_Write`/`XXX_IOControl`; `CloseHandle` -> `XXX_Close`;
+`DeregisterDevice` -> `XXX_Deinit`.
+
+**Profile scripts** (`profileScript`, `src/shared/profile-script.ts`): a profile may be an ES module (`wince-profile.js`)
+whose default export is the profile object (or a function returning it). Its `hostDlls` exports are real functions
+`(ctx, a0, a1, ...)` with module scope. The shell reads the plain fields from it; the worker imports the source again
+(per emulator, so plugin state starts fresh with each process) for the functions. Saved/exported, it is JSON with the
+source in `"script"`. The native runner takes JSON profiles only.
 
 ## Build and test
 

@@ -44,6 +44,21 @@ function server(files: Record<string, Uint8Array>, opts: { range?: boolean; head
 }
 
 /** Synchronous ranges over the same bytes, counting calls. */
+/** Blobs readable synchronously in tests, and a private store. */
+function memBlobs() {
+  const mem = new Map<Blob, Uint8Array>();
+  return {
+    store: { blobs: new Map<string, Blob>(), inflates: new Map() },
+    makeBlob: (parts: (Uint8Array | Blob)[]) => {
+      const bytes = (parts[0] as Uint8Array).slice();
+      const b = new Blob([bytes]);
+      mem.set(b, bytes);
+      return b;
+    },
+    readBlob: (b: Blob, pos: number, len: number) => mem.get(b)!.slice(pos, pos + len),
+  };
+}
+
 function syncRanges(files: Record<string, Uint8Array>): { fetcher: (url: string, s: number, e: number) => Uint8Array; calls: number[][] } {
   const calls: number[][] = [];
   return { calls, fetcher: (url, s, e) => (calls.push([s, e]), files[url].slice(s, Math.min(e, files[url].length))) };
@@ -78,7 +93,7 @@ describe('collectFromUrl', () => {
     const f = await collectFromUrl(URL_ZIP, undefined, { fetch: server({ [URL_ZIP]: archive }).fetch });
     const sync = syncRanges({ [URL_ZIP]: archive });
     const BLOCK = 1024;
-    const base = new BaseLayer({ files: f.files, dirs: f.dirs }, () => new Uint8Array(0), 1, new RemoteZipReader(sync.fetcher, BLOCK));
+    const base = new BaseLayer({ files: f.files, dirs: f.dirs }, () => new Uint8Array(0), 1, new RemoteZipReader(sync.fetcher, { ...memBlobs(), chunk: BLOCK }));
     const bin = base.get('data/stored.bin')!;
     expect(bin.size).toBe(stored.length);
     expect(bin.mtime).toBe(new Date(2020, 5, 15, 12, 34, 56).getTime());
@@ -99,23 +114,50 @@ describe('collectFromUrl', () => {
     expect(sync.calls.length).toBe(before); // inflated once, then from the LRU
   });
 
-  it('evicts inflated entries beyond the LRU bound', async () => {
+  it('keeps everything fetched as Blobs, shared by readers of the same store', async () => {
     const two = buildZip([
       { name: 'a.txt', data: 'a'.repeat(100), method: 8 },
       { name: 'b.txt', data: 'b'.repeat(100), method: 8 },
     ]);
     const f = await collectFromUrl(URL_ZIP, undefined, { fetch: server({ [URL_ZIP]: two }).fetch });
     const sync = syncRanges({ [URL_ZIP]: two });
-    const reader = new RemoteZipReader(sync.fetcher, 1024, 150); // room for one inflated entry
+    const blobs = memBlobs();
+    const reader = new RemoteZipReader(sync.fetcher, { ...blobs, chunk: 1024 });
     const [a, b] = ['a.txt', 'b.txt'].map((p) => f.files.find((m) => m.path === p)!.remote!);
     expect(reader.read(a, 0, 3)).toEqual(new TextEncoder().encode('aaa'));
-    const afterA = sync.calls.length;
-    reader.read(a, 50, 3);
-    expect(sync.calls.length).toBe(afterA);
     expect(reader.read(b, 99, 5)).toEqual(new TextEncoder().encode('b'));
-    const afterB = sync.calls.length;
-    reader.read(a, 0, 1); // evicted by b: fetched again (its data offset is remembered)
-    expect(sync.calls.length).toBe(afterB + 1);
+    const fetched = sync.calls.length;
+    for (let i = 0; i < 5; i++) {
+      reader.read(a, i, 3);
+      reader.read(b, i, 3);
+    }
+    // A new reader (a remount, a new emulator) over the same store downloads nothing either.
+    reader.clear();
+    const again = new RemoteZipReader(sync.fetcher, { ...blobs, chunk: 1024 });
+    expect(again.read(a, 10, 2)).toEqual(new TextEncoder().encode('aa'));
+    expect(sync.calls.length).toBe(fetched);
+    expect(blobs.store.inflates.size).toBe(2);
+  });
+
+  it('inflates a deflated entry only as far as reads go, then continues', async () => {
+    const big = noise(400_000, 7);
+    const text = Array.from(big, (b) => String.fromCharCode(97 + (b % 4))).join('');
+    const zip = buildZip([{ name: 'big.txt', data: text, method: 8 }]);
+    const f = await collectFromUrl(URL_ZIP, undefined, { fetch: server({ [URL_ZIP]: zip }).fetch });
+    const sync = syncRanges({ [URL_ZIP]: zip });
+    const busy: (string | null)[] = [];
+    const reader = new RemoteZipReader(sync.fetcher, { ...memBlobs(), chunk: 1024, inflateFeed: 512, inflatePart: 4096, onBusy: (t) => busy.push(t) });
+    const e = f.files[0].remote!;
+    const dec = new TextDecoder();
+    expect(dec.decode(reader.read(e, 0, 10))).toBe(text.slice(0, 10));
+    const early = sync.calls.length;
+    expect(dec.decode(reader.read(e, 399_990, 10))).toBe(text.slice(399_990));
+    const all = sync.calls.length;
+    // The first read inflated one 64 KiB cache block's worth, not the whole entry.
+    expect(early).toBeLessThan(all / 3);
+    expect(dec.decode(reader.read(e, 200_000, 5000))).toBe(text.slice(200_000, 205_000));
+    expect(sync.calls.length).toBe(all); // already inflated
+    expect(busy).toEqual([]); // small: no progress overlay
   });
 
   it('downloads the whole archive when the server ignores Range', async () => {
@@ -125,6 +167,14 @@ describe('collectFromUrl', () => {
     expect(f.files.every((m) => m.file instanceof File)).toBe(true);
     expect(await f.files.find((m) => m.path === 'text.txt')!.file!.text()).toBe(deflatedText);
     expect(progress.some((p) => p.startsWith('Downloading pack.zip'))).toBe(true);
+  });
+
+  it('downloads the whole archive into a Blob when streaming is off', async () => {
+    const s = server({ [URL_ZIP]: archive });
+    const f = await collectFromUrl(URL_ZIP, undefined, { fetch: s.fetch, stream: false });
+    expect(f.files.every((m) => m.file instanceof File && !m.remote)).toBe(true);
+    expect(await f.files.find((m) => m.path === 'text.txt')!.file!.text()).toBe(deflatedText);
+    expect(s.requests).toEqual(['GET']);
   });
 
   it('uses Content-Range for the size when HEAD is refused', async () => {

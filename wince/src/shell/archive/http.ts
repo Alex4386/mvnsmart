@@ -9,6 +9,8 @@ export type FetchFn = typeof fetch;
 export interface UrlOptions {
   /** fetch implementation (tests inject a fake). */
   fetch?: FetchFn;
+  /** Read zip/7z archives on demand with Range requests (default true); false downloads the whole archive first. */
+  stream?: boolean;
 }
 
 export function fetchOf(opts?: UrlOptions): FetchFn {

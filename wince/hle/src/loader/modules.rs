@@ -81,6 +81,18 @@ pub fn hle_dll(name: &str) -> Option<&'static str> {
     HLE_DLLS.iter().copied().find(|d| name_matches(d, name))
 }
 
+/// The host DLL (Config::host_dlls) `name` stands for, if any. Only a bare name or a path's file name counts.
+pub fn host_dll(emu: &Emu, name: &str) -> Option<&'static str> {
+    let file = file_name(&name.replace('/', "\\")).to_string();
+    emu.loader.host_dlls.iter().copied().find(|d| name_matches(d, &file))
+}
+
+/// Fake HMODULE of an HLE or host DLL: built-in ones first, then Config::host_dlls in order.
+fn pseudo_handle(emu: &Emu, dll: &str) -> Option<u32> {
+    let i = HLE_DLLS.iter().position(|d| *d == dll).or_else(|| emu.loader.host_dlls.iter().position(|d| *d == dll).map(|j| HLE_DLLS.len() + j))?;
+    Some(HLE_HANDLE_BASE + i as u32 * HLE_HANDLE_STRIDE)
+}
+
 pub fn hle_handle(dll: &str) -> Option<u32> {
     HLE_DLLS.iter().position(|d| *d == dll).map(|i| HLE_HANDLE_BASE + i as u32 * HLE_HANDLE_STRIDE)
 }
@@ -90,9 +102,9 @@ fn next_seq(emu: &mut Emu) -> u32 {
     emu.loader.seq
 }
 
-/// Takes a reference on an HLE DLL (creating its pseudo-module) and returns its fake HMODULE.
+/// Takes a reference on an HLE or host DLL (creating its pseudo-module) and returns its fake HMODULE.
 pub fn ensure_hle(emu: &mut Emu, dll: &'static str, pinned: bool) -> u32 {
-    let h = hle_handle(dll).expect("HLE_DLLS member");
+    let h = pseudo_handle(emu, dll).expect("HLE or host DLL");
     if let Some(m) = emu.loader.modules.get_mut(&h) {
         m.refcount += 1;
         m.pinned |= pinned;
@@ -283,7 +295,13 @@ pub fn load_by_name(emu: &mut Emu, name: &str, importer_dir: Option<&str>, ctx: 
         }
         return Ok(h);
     }
-    let path = search(emu, name, importer_dir).ok_or_else(|| LoadErr::new(ERROR_MOD_NOT_FOUND, format!("{name} not found")))?;
+    let Some(path) = search(emu, name, importer_dir) else {
+        // Not on disk: a DLL the embedder implements (an OEM DLL of the device), if configured.
+        if let Some(dll) = host_dll(emu, name) {
+            return Ok(ensure_hle(emu, dll, false));
+        }
+        return Err(LoadErr::new(ERROR_MOD_NOT_FOUND, format!("{name} not found")));
+    };
     let bytes = fs::read_all(emu, &path).ok_or_else(|| LoadErr::new(ERROR_MOD_NOT_FOUND, format!("cannot read {path}")))?;
     load_image(emu, &bytes, &path, false, ctx, resolve)
 }

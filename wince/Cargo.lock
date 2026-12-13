@@ -315,6 +315,7 @@ version = "0.1.0"
 dependencies = [
  "fontdue",
  "png",
+ "serde_json",
  "wince-hle",
 ]
 

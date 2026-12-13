@@ -106,6 +106,13 @@ pub const ERROR_INVALID_HANDLE: u32 = 6;
 pub const ERROR_NOT_ENOUGH_MEMORY: u32 = 8;
 pub const ERROR_OUTOFMEMORY: u32 = 14;
 pub const ERROR_INVALID_PARAMETER: u32 = 87;
+pub const ERROR_NOT_SUPPORTED: u32 = 50;
+/// CTL_CODE(DeviceType, Function, Method, Access) = DeviceType << 16 | Access << 14 | Function << 2 | Method (winioctl.h).
+pub const CTL_DEVICE_SHIFT: u32 = 16;
+pub const CTL_FUNCTION_SHIFT: u32 = 2;
+pub const CTL_FUNCTION_MASK: u32 = 0xFFF;
+/// Function codes 0x800-0xFFF are reserved for OEMs/customers.
+pub const CTL_FUNCTION_OEM_FIRST: u32 = 0x800;
 pub const ERROR_ALREADY_EXISTS: u32 = 183;
 pub const ERROR_NOT_OWNER: u32 = 288;
 pub const ERROR_TOO_MANY_POSTS: u32 = 298;
@@ -143,6 +150,13 @@ pub const MBI_SIZE: u32 = 28;
 pub const MEMORYSTATUS_SIZE: u32 = 32;
 /// Physical memory reported by GlobalMemoryStatus (64 MB device).
 pub const TOTAL_PHYS: u32 = 64 << 20;
+/// Object store pages reported by GetSystemMemoryDivision (fs::constants::OBJECT_STORE_SIZE / PAGE).
+pub const OBJECT_STORE_PAGES: u32 = (32 << 20) / PAGE;
+/// SetSystemMemoryDivision results (winbase.h).
+pub const SYSMEM_CHANGED: u32 = 0;
+pub const SYSMEM_MUSTREBOOT: u32 = 1;
+pub const SYSMEM_REBOOTPENDING: u32 = 2;
+pub const SYSMEM_FAILED: u32 = 3;
 
 // ── Heaps (winbase.h / winnt.h) ──
 pub const LMEM_FIXED: u32 = 0x00;

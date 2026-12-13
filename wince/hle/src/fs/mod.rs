@@ -15,6 +15,7 @@ mod reg_api;
 mod reg_store;
 pub mod registry;
 pub mod serial;
+mod stream_dev;
 pub mod vfs;
 mod vfs_io;
 mod vfs_ops;
@@ -45,6 +46,7 @@ pub struct FsState {
     vfs: vfs::Vfs,
     registry: registry::Registry,
     pub(crate) serial: serial::Serial,
+    devices: stream_dev::Devices,
     audio: audio::AudioState,
     wave_out: wave_out::WaveOutState,
     /// Outstanding WSAStartup calls.
@@ -134,6 +136,7 @@ pub fn register(t: &mut ApiTable) {
     audio::register(t);
     wave_out_api::register(t);
     misc_api::register(t);
+    stream_dev::register(t);
 }
 
 /// "\\Storage Card\\Bin\\..\\x" -> "\\Storage Card\\x". Accepts '/' and relative paths (relative to the root).
@@ -186,6 +189,17 @@ pub fn file_write(emu: &mut Emu, f: VfsFile, pos: u64, data: &[u8]) -> usize {
 
 pub fn file_size(emu: &mut Emu, f: VfsFile) -> u64 {
     emu.fs.vfs.size(emu.plat.as_mut(), f)
+}
+
+/// Creates (or replaces) \Windows\<name> with `data`. False on failure.
+pub fn write_windows_file(emu: &mut Emu, name: &str, data: &[u8]) -> bool {
+    let comps = vec!["Windows".to_string(), name.to_string()];
+    let Ok(cr) = emu.fs.vfs.create(emu.plat.as_mut(), &comps, constants::CREATE_ALWAYS, true, constants::FILE_ATTRIBUTE_NORMAL) else {
+        return false;
+    };
+    let n = emu.fs.vfs.write(emu.plat.as_mut(), cr.file, 0, data);
+    emu.fs.vfs.close(emu.plat.as_mut(), cr.file);
+    n == data.len()
 }
 
 pub fn file_close(emu: &mut Emu, f: VfsFile) {

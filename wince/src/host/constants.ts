@@ -18,6 +18,18 @@ export const GLYPH_HEADER_SIZE = 20;
 /** Return value of needed-length calls when the object does not exist, and of fs_open on failure. */
 export const RESULT_MISSING = -1;
 
+/** host_call: argument words (R0..R3, then stack words), and its results besides RESULT_MISSING (not implemented). */
+export const HOST_CALL_ARGS = 8;
+export const HOST_CALL_OK = 0;
+/** The out record's second word is the thread's new last error. */
+export const HOST_CALL_SET_ERROR = 1;
+/** ERROR_GEN_FAILURE: the last error of a plugin export that threw. */
+export const ERROR_GEN_FAILURE = 31;
+/** Import module of WebAssembly plugin DLLs. */
+export const PLUGIN_IMPORT_MODULE = 'env';
+/** Longest string the plugin string helpers read, characters. */
+export const HOST_STRING_MAX = 4096;
+
 /** wce_emu_step results. */
 export const STEP_BUSY = 0;
 export const STEP_IDLE = 1;
@@ -53,9 +65,14 @@ export const READ_CACHE_MAX_BYTES = 32 * 1024 * 1024;
 /** Reads longer than this many blocks bypass the cache (bulk reads gain nothing from it). */
 export const READ_CACHE_MAX_SPAN_BLOCKS = 4;
 
-/** Remote (HTTP Range) zip entries: block size of stored-entry reads, and the most inflated bytes kept for deflated ones. */
-export const REMOTE_BLOCK = 256 * 1024;
-export const REMOTE_INFLATE_CACHE_MAX_BYTES = 64 * 1024 * 1024;
+/** Remote (HTTP Range) zip archives are fetched in pieces of this size, each kept as a Blob. */
+export const REMOTE_CHUNK = 1024 * 1024;
+/** Deflated remote entries: compressed bytes per fetch, and inflated bytes per kept Blob part. */
+export const REMOTE_INFLATE_FEED = 4 * 1024 * 1024;
+export const REMOTE_INFLATE_PART = 4 * 1024 * 1024;
+/** Inflating at least this much at once shows progress (every REMOTE_PROGRESS_MS). */
+export const REMOTE_BUSY_MIN_BYTES = 16 * 1024 * 1024;
+export const REMOTE_PROGRESS_MS = 250;
 /** Bytes read at a local file header to find the entry data (30-byte header + name + extra, usually small). */
 export const REMOTE_LOCAL_HEADER_PROBE = 1024;
 /** Zip local file header (APPNOTE 4.3.7): signature, fixed size, offsets of the name and extra field lengths. */
@@ -96,3 +113,24 @@ export const FALLBACK_DESCENT_EM = 0.25;
 
 /** Fonts with Hangul for every stack. */
 export const KOREAN_FALLBACKS = ['"Malgun Gothic"', '"Apple SD Gothic Neo"', '"Noto Sans KR"'];
+
+/** 7z archives (host/sevenzip.ts): where 7-Zip sees the archives and writes extracted files in its virtual FS. */
+export const SEVENZIP_ARCHIVE_DIR = '/arc';
+export const SEVENZIP_OUT_DIR = '/out';
+export const SEVENZIP_LIST_FILE = '/select.txt';
+/** S_IFREG | 0444: a read-only regular file. */
+export const SEVENZIP_ARCHIVE_MODE = 0o100444;
+/** EINVAL, as an Emscripten errno. */
+export const EMSCRIPTEN_EINVAL = 28;
+/** lseek whence values. */
+export const SEEK_SET = 0;
+export const SEEK_CUR = 1;
+export const SEEK_END = 2;
+/** 7zz exit codes: 0 = OK, 1 = warning; anything higher is an error. */
+export const SEVENZIP_EXIT_WARNING = 1;
+/** Remote 7z archives are fetched in chunks of this size (7-Zip reads its input sequentially, ~1 MiB at a time). */
+export const SEVENZIP_FETCH_CHUNK = 4 * 1024 * 1024;
+/** Extracted data is gathered into Blob parts of this size. */
+export const SEVENZIP_BLOB_PART = 8 * 1024 * 1024;
+/** Extraction progress is reported at most this often. */
+export const SEVENZIP_PROGRESS_MS = 500;

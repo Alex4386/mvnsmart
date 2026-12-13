@@ -11,6 +11,7 @@ mod heap_api;
 pub mod mapping;
 mod mapping_api;
 mod misc_api;
+mod device_api;
 mod sched;
 mod sync;
 mod sync_api;
@@ -95,6 +96,7 @@ pub fn register(t: &mut ApiTable) {
     thread_api::register(t);
     time::register(t);
     misc_api::register(t);
+    device_api::register(t);
 }
 
 /// Runs guest threads for about `budget_ms` of wall time.

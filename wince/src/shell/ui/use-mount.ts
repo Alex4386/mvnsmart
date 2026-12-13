@@ -10,7 +10,7 @@ import { LOG_SOURCE_SHELL } from '../constants';
 import type { ShellController } from '../controller';
 import { collectFromDrop, collectFromFileList, hasDirectoryPicker, pickFolderWithPicker, type CollectedFolder } from '../mount';
 import { findProfileFile, readMountText } from '../profile-file';
-import { parseProfile, type DeviceProfile } from '../profiles';
+import { parseProfileFile, type DeviceProfile } from '../profiles';
 
 /** Extensions offered by the archive file picker. */
 export const ARCHIVE_ACCEPT = '.zip,.7z,.tar,application/zip,application/x-7z-compressed,application/x-tar';
@@ -61,8 +61,8 @@ export function useMount(ctrl: ShellController, onProfileFound?: (found: FoundPr
       const pf = findProfileFile(f);
       if (!pf || !onProfileFound || ctrl.state.profile) return;
       readMountText(pf)
-        .then((text) => {
-          const r = parseProfile(text);
+        .then(async (text) => {
+          const r = await parseProfileFile(pf.path, text);
           if (r.ok) onProfileFound({ folder: f, cePath, profile: r.profile });
           else toast.warning(`${pf.path} in "${f.name}" is not a valid profile`, { description: r.error });
         })
@@ -117,9 +117,9 @@ export function useMount(ctrl: ShellController, onProfileFound?: (found: FoundPr
 
   const mountUrl = useCallback(
     (url: string, at?: string) => {
-      void job(`Opening ${url}`, (update) => collectFromUrl(url, (n, cur) => update(progressText(n, cur)))).then((f) => mountCollected(f, { at, url }));
+      void job(`Opening ${url}`, (update) => collectFromUrl(url, (n, cur) => update(progressText(n, cur)), { stream: ctrl.state.settings.streamArchives })).then((f) => mountCollected(f, { at, url }));
     },
-    [job, mountCollected],
+    [ctrl, job, mountCollected],
   );
 
   // Drag & drop of folders and archives anywhere on the page.

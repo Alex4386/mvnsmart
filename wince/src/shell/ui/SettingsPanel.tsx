@@ -11,6 +11,7 @@ import { MAX_SCREEN_DIM, MIN_SCREEN_DIM, RESOLUTION_CUSTOM, RESOLUTION_PRESETS }
 import type { ShellController } from '../controller';
 import { clampDim } from '../settings';
 import { GpsOutputsEditor } from './GpsOutputsEditor';
+import { HostDllsEditor } from './HostDllsEditor';
 import { useShell } from './hooks';
 import { RegistrySeedEditor } from './RegistrySeedEditor';
 
@@ -83,6 +84,30 @@ export function SettingsPanel({ ctrl }: { ctrl: ShellController }) {
 
       <Section title="Registry seed" description="Values created in the registry before a program starts.">
         <RegistrySeedEditor ctrl={ctrl} />
+      </Section>
+
+      <Separator />
+
+      <Section
+        title="Host DLLs"
+        description="DLLs the device has that are not part of Windows CE: the DLL file itself, or a JavaScript/WebAssembly plugin implementing its exports (stream drivers load through RegisterDevice)."
+      >
+        <HostDllsEditor ctrl={ctrl} />
+      </Section>
+
+      <Separator />
+
+      <Section title="Archives">
+        <div className="flex items-start gap-2">
+          <Switch id="stream-archives" checked={s.streamArchives} onCheckedChange={(v) => ctrl.updateSettings({ streamArchives: v })} />
+          <Label htmlFor="stream-archives" className="block font-normal leading-snug">
+            Stream archives from URLs
+            <span className="block text-xs text-muted-foreground">
+              Mounts a zip/7z URL at once and fetches data with Range requests as files are read (7z: the solid block
+              holding the file). Off: downloads the whole archive first, then mounts it from memory.
+            </span>
+          </Label>
+        </div>
       </Section>
 
       <Separator />

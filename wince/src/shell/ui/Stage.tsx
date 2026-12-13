@@ -9,6 +9,7 @@ import { cn } from '@/lib/utils';
 import type { ShellController } from '../controller';
 import { mapKey } from '../keymap';
 import { Button } from '@/components/ui/button';
+import { Spinner } from '@/components/ui/spinner';
 import { fillScale, mapPointer, zoomScale } from '../screen';
 import { useShell } from './hooks';
 
@@ -164,6 +165,12 @@ export function Stage({ ctrl, emptyActions, immersive = false, onExitImmersive, 
                 </EmptyHeader>
                 {(!state.mounts.length || waitingFor) && <EmptyContent>{emptyActions}</EmptyContent>}
               </Empty>
+            )}
+            {state.busy && (
+              <div role="status" className="pointer-events-none absolute inset-x-2 bottom-2 flex items-center gap-2 rounded-md bg-black/75 px-2 py-1.5 text-xs text-white">
+                <Spinner className="size-3.5 shrink-0" />
+                <span className="min-w-0 truncate">{state.busy}</span>
+              </div>
             )}
           </div>
         </div>

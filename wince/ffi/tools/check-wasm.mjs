@@ -41,6 +41,7 @@ const IMPORTS = {
   wave_write: [[I, I, I], []],
   wave_reset: [[I], []],
   wave_close: [[I], []],
+  host_call: [[I, I, I, I, I, I], [I]],
 };
 const EXPORTS = {
   wce_alloc: [[I], [I]],
@@ -58,6 +59,8 @@ const EXPORTS = {
   wce_emu_set_gps_fix: [[I, I, F, F, F, F, F, F, F, I], []],
   wce_emu_list: [[I, I, I, I, I], [I]],
   wce_emu_stop: [[I], []],
+  wce_guest_read: [[I, I, I], [I]],
+  wce_guest_write: [[I, I, I], [I]],
 };
 
 // ── Minimal binary parser for the type, import and export sections (signatures are not in the JS API). ──
@@ -139,6 +142,7 @@ host.fs_list = () => -1;
 host.fs_open = () => -1;
 host.storage_get = () => -1;
 host.font_glyph = () => -1;
+host.host_call = () => -1;
 let x = null;
 const mem = () => new Uint8Array(x.memory.buffer);
 host.log = (lvl, sp, sl, mp, ml) => {

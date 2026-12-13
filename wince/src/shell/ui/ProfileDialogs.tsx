@@ -9,6 +9,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import type { ShellController } from '../controller';
+import { pluginCount } from '../host-dlls';
 import type { Autorun, DeviceProfile, SavedProfile } from '../profiles';
 import { useShell } from './hooks';
 import type { ProfileActions } from './use-profiles';
@@ -20,6 +21,11 @@ export function profileFacts(p: DeviceProfile): string[] {
   if (p.registrySeed?.length) facts.push(`${p.registrySeed.length} registry value${p.registrySeed.length === 1 ? '' : 's'}`);
   if (p.gpsOutputs?.length) facts.push(`GPS ${p.gpsOutputs.map((o) => `${o.device} ${o.protocol.toUpperCase()}`).join(', ')}`);
   if (p.gpsApi) facts.push('gpsapi.dll');
+  if (p.script) facts.push('script');
+  if (p.hostDlls?.length) {
+    const n = pluginCount(p.hostDlls);
+    facts.push(`${p.hostDlls.length} host DLL${p.hostDlls.length === 1 ? '' : 's'}${n ? ` (${n} with code)` : ''}`);
+  }
   if (p.mounts?.length) facts.push(`${p.mounts.length} mount${p.mounts.length === 1 ? '' : 's'}`);
   return facts;
 }

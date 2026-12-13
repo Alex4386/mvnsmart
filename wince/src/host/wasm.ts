@@ -31,6 +31,8 @@ export interface WinceExports {
   wce_emu_list(emu: number, pathPtr: number, pathLen: number, outPtr: number, outCap: number): number;
   wce_emu_stop(emu: number): void;
   wce_emu_free(emu: number): void;
+  wce_guest_read(addr: number, ptr: number, len: number): number;
+  wce_guest_write(addr: number, ptr: number, len: number): number;
 }
 
 export const REQUIRED_EXPORTS: ReadonlyArray<keyof WinceExports> = [
@@ -50,6 +52,8 @@ export const REQUIRED_EXPORTS: ReadonlyArray<keyof WinceExports> = [
   'wce_emu_list',
   'wce_emu_stop',
   'wce_emu_free',
+  'wce_guest_read',
+  'wce_guest_write',
 ];
 
 export const WASM_NOT_BUILT = 'wince.wasm not built: run npm run wince:wasm';
@@ -180,6 +184,21 @@ export class WasmApi {
   list(emu: number, cePath: string): unknown {
     const json = this.listJson(emu, cePath);
     return json === null ? null : JSON.parse(json);
+  }
+
+  /** Guest memory during a host_call (null = unmapped). */
+  guestRead(addr: number, len: number): Uint8Array | null {
+    const n = Math.max(1, len);
+    const p = this.alloc(n);
+    try {
+      return this.x.wce_guest_read(addr >>> 0, p, len) ? this.mem.bytes(p, len) : null;
+    } finally {
+      this.x.wce_free(p, n);
+    }
+  }
+
+  guestWrite(addr: number, data: Uint8Array): boolean {
+    return this.withBytes(data, (p, l) => this.x.wce_guest_write(addr >>> 0, p, l) !== 0);
   }
 
   /** wce_alloc that never hands out 0 (writing there would corrupt the module's static data). */

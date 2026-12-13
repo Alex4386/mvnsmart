@@ -144,7 +144,7 @@ panics on duplicates). The registration tests check every section against the mo
 - `coredll.dll!wsprintfW`
 - `coredll.dll!wvsprintfW`
 
-## kernel (59)
+## kernel (62)
 
 - `coredll.dll!__C_specific_handler`
 - `coredll.dll!_XcptFilter`
@@ -165,6 +165,7 @@ panics on duplicates). The registration tests check every section against the mo
 - `coredll.dll!GetExitCodeThread`
 - `coredll.dll!GetLastError`
 - `coredll.dll!GetLocalTime`
+- `coredll.dll!GetSystemMemoryDivision`
 - `coredll.dll!GetSystemTime`
 - `coredll.dll!GetTickCount`
 - `coredll.dll!GetTimeZoneInformation`
@@ -175,6 +176,7 @@ panics on duplicates). The registration tests check every section against the mo
 - `coredll.dll!InterlockedIncrement`
 - `coredll.dll!IsBadReadPtr`
 - `coredll.dll!IsBadWritePtr`
+- `coredll.dll!KernelIoControl`
 - `coredll.dll!LeaveCriticalSection`
 - `coredll.dll!LocalAlloc`
 - `coredll.dll!LocalFileTimeToFileTime`
@@ -188,6 +190,7 @@ panics on duplicates). The registration tests check every section against the mo
 - `coredll.dll!ReleaseSemaphore`
 - `coredll.dll!ResumeThread`
 - `coredll.dll!SetLastError`
+- `coredll.dll!SetSystemMemoryDivision`
 - `coredll.dll!SetSystemTime`
 - `coredll.dll!SetThreadPriority`
 - `coredll.dll!ShellExecuteEx`
@@ -418,7 +421,7 @@ panics on duplicates). The registration tests check every section against the mo
 - `commctrl.dll!InitCommonControlsEx`
 - `commctrl.dll!PropertySheetW`
 
-## fs (69)
+## fs (72)
 
 - `coredll.dll!CeCreateDatabase`
 - `coredll.dll!CeDeleteDatabase`
@@ -434,6 +437,8 @@ panics on duplicates). The registration tests check every section against the mo
 - `coredll.dll!CreateDirectoryW`
 - `coredll.dll!CreateFileW`
 - `coredll.dll!DeleteFileW`
+- `coredll.dll!DeregisterDevice`
+- `coredll.dll!DeviceIoControl`
 - `coredll.dll!FindClose`
 - `coredll.dll!FindFirstFileW`
 - `coredll.dll!FindNextFileW`
@@ -454,6 +459,7 @@ panics on duplicates). The registration tests check every section against the mo
 - `coredll.dll!RegDeleteValueW`
 - `coredll.dll!RegEnumKeyExW`
 - `coredll.dll!RegEnumValueW`
+- `coredll.dll!RegisterDevice`
 - `coredll.dll!RegOpenKeyExW`
 - `coredll.dll!RegQueryValueExW`
 - `coredll.dll!RegSetValueExW`

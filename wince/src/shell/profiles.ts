@@ -4,8 +4,11 @@
  * archive `url` (mounted on apply) or a path the user is asked to fill (the next folder or archive mounted goes there);
  * `hostDir` is kept for the runner but unused here. Saved profiles live in localStorage only: they hold device values
  * such as model ids and are never part of the repository.
+ * A profile may also be a script (wince-profile.js, shared/profile-script.ts): its plain fields are read here and its
+ * source is kept in `script`, which the emulator worker runs for the host DLL functions. Saved and exported, such a
+ * profile is JSON with the source in "script".
  */
-import type { GpsOutput, RegistrySeedEntry } from '../shared/protocol';
+import type { GpsOutput, HostDllSpec, RegistrySeedEntry } from '../shared/protocol';
 import {
   MAX_SCREEN_DIM,
   MIN_SCREEN_DIM,
@@ -13,7 +16,9 @@ import {
   RESOLUTION_CUSTOM,
   RESOLUTION_PRESETS,
 } from './constants';
+import { hostDllsToText, validateHostDllList, validateHostDlls } from './host-dlls';
 import { entriesToText } from './registry-seed';
+import { evaluateProfileScript } from '../shared/profile-script';
 import { DEFAULT_SETTINGS, normalizeGpsDevice, resolveResolution, sanitizeGpsOutputs, validateRegistrySeed, type ShellSettings } from './settings';
 
 export interface ProfileMount {
@@ -38,6 +43,9 @@ export interface DeviceProfile {
   gpsOutputs?: GpsOutput[];
   gpsApi?: boolean;
   traceApi?: boolean;
+  hostDlls?: HostDllSpec[];
+  /** Profile script source (its hostDlls run in the worker). */
+  script?: string;
   mounts?: ProfileMount[];
   autorun?: Autorun;
 }
@@ -125,6 +133,17 @@ export function parseProfile(text: string): ProfileParse {
     p[k] = raw[k] as boolean;
   }
 
+  if (raw.hostDlls != null) {
+    const v = validateHostDllList(raw.hostDlls);
+    if (!v.ok) return { ok: false, error: `hostDlls: ${v.errors[0]}` };
+    if (v.dlls.length) p.hostDlls = v.dlls;
+  }
+
+  if (raw.script != null) {
+    if (typeof raw.script !== 'string') return { ok: false, error: '"script" must be the source of a profile script' };
+    if (raw.script.trim()) p.script = raw.script;
+  }
+
   if (raw.mounts != null) {
     if (!Array.isArray(raw.mounts)) return { ok: false, error: '"mounts" must be an array' };
     const mounts: ProfileMount[] = [];
@@ -154,6 +173,33 @@ export function parseProfile(text: string): ProfileParse {
   return { ok: true, profile: p };
 }
 
+/** Reads a profile script: runs it for its plain fields and keeps its source. */
+export async function parseProfileScript(source: string): Promise<ProfileParse> {
+  let obj: Record<string, unknown>;
+  try {
+    obj = await evaluateProfileScript(source);
+  } catch (e) {
+    return { ok: false, error: `Profile script: ${(e as Error).message ?? e}` };
+  }
+  // Host DLLs hold functions: they stay in the script, which the worker runs.
+  const { hostDlls, script: _nested, ...plain } = obj;
+  if (hostDlls != null && !Array.isArray(hostDlls)) return { ok: false, error: '"hostDlls" must be an array' };
+  let text: string;
+  try {
+    text = JSON.stringify(plain);
+  } catch (e) {
+    return { ok: false, error: `Profile script: the profile is not plain data (${(e as Error).message})` };
+  }
+  const r = parseProfile(text);
+  if (r.ok) r.profile.script = source;
+  return r;
+}
+
+/** Parses a profile file by its name: a script (.js/.mjs) or JSON. */
+export function parseProfileFile(name: string, text: string): Promise<ProfileParse> {
+  return /\.m?js$/i.test(name) ? parseProfileScript(text) : Promise.resolve(parseProfile(text));
+}
+
 /** The current settings as a profile (device fields always written, so applying it reproduces them). */
 export function profileFromSettings(s: ShellSettings, extra: { name?: string; mounts?: ProfileMount[]; autorun?: Autorun | null }): DeviceProfile {
   const { width, height } = resolveResolution(s);
@@ -166,6 +212,9 @@ export function profileFromSettings(s: ShellSettings, extra: { name?: string; mo
   p.gpsOutputs = s.gpsOutputs;
   p.gpsApi = s.gpsApi;
   if (s.traceApi) p.traceApi = true;
+  const dlls = validateHostDlls(s.hostDllsText);
+  if (dlls.ok && dlls.dlls.length) p.hostDlls = dlls.dlls;
+  if (s.profileScript.trim()) p.script = s.profileScript;
   if (extra.mounts?.length) p.mounts = extra.mounts;
   if (extra.autorun) p.autorun = extra.autorun;
   return p;
@@ -186,6 +235,8 @@ export function settingsFromProfile(p: DeviceProfile): Partial<ShellSettings> {
   out.registrySeedText = entriesToText(p.registrySeed ?? []);
   out.gpsOutputs = p.gpsOutputs ?? DEFAULT_SETTINGS.gpsOutputs;
   out.gpsApi = p.gpsApi ?? DEFAULT_SETTINGS.gpsApi;
+  out.hostDllsText = hostDllsToText(p.hostDlls ?? []);
+  out.profileScript = p.script ?? '';
   if (p.traceApi !== undefined) out.traceApi = p.traceApi;
   return out;
 }

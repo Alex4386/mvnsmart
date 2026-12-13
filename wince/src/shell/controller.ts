@@ -84,6 +84,8 @@ export interface ShellState {
   profile: ActiveProfile | null;
   /** Saved profiles (localStorage). */
   profiles: SavedProfile[];
+  /** What the worker is blocked on (extracting from a 7z archive), or null. */
+  busy: string | null;
 }
 
 export class ShellController {
@@ -104,6 +106,7 @@ export class ShellController {
       mounts: [],
       running: null,
       lastExit: null,
+      busy: null,
       stats: { mips: 0, fps: 0, apiCalls: 0, startedAt: null },
       settings,
       screen: resolveResolution(settings),
@@ -187,6 +190,9 @@ export class ShellController {
       case 'wave':
         this.audio.handleWave(m);
         break;
+      case 'busy':
+        this.set({ busy: m.text });
+        break;
       case 'stats':
         this.set({ stats: { ...this.state.stats, mips: m.mips, fps: m.frames, apiCalls: m.apiCalls } });
         break;
@@ -220,7 +226,8 @@ export class ShellController {
   // ── Actions ──
 
   run(exePath: string, args: string): void {
-    if (!this.client || this.state.phase !== 'ready') return;
+    // `running` is set before the worker confirms (it may be busy extracting the exe): no second start meanwhile.
+    if (!this.client || this.state.phase !== 'ready' || this.state.running) return;
     this.audio.unlock();
     this.pendingCrash = null;
     this.set({ running: exePath, lastExit: null, screen: resolveResolution(this.state.settings) });

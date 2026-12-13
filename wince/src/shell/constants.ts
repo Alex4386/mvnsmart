@@ -58,6 +58,8 @@ export const SETTINGS_STORAGE_KEY = 'wince.shell.settings.v1';
 export const PROFILES_STORAGE_KEY = 'wince.shell.profiles.v1';
 /** A profile at the root of a mounted folder or archive is offered for applying (the runner's name for it). */
 export const PROFILE_FILE_NAME = 'wince-profile.json';
+/** A profile written as an ES module (shared/profile-script.ts); preferred over the JSON one in the same folder. */
+export const PROFILE_SCRIPT_NAME = 'wince-profile.js';
 /** Profiles larger than this are not read from a mount. */
 export const MAX_PROFILE_BYTES = 1024 * 1024;
 

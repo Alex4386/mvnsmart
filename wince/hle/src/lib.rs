@@ -9,6 +9,7 @@ pub mod emu;
 pub mod fs;
 pub mod gps;
 pub mod gwes;
+pub mod host_dll;
 pub mod kernel;
 pub mod loader;
 pub mod mem;
@@ -17,3 +18,6 @@ pub mod testing;
 
 pub use emu::{Config, DirEntry, Emu, InputEvent, PointerAction, StepResult};
 pub use platform::Platform;
+
+#[cfg(test)]
+mod tests_host_dll;

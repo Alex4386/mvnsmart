@@ -7,11 +7,12 @@ import { toast } from 'sonner';
 import type { ShellController } from '../controller';
 import type { CollectedFolder } from '../mount';
 import { downloadText } from '../profile-file';
-import { parseProfile, profileFileName, profileToText, type DeviceProfile, type SavedProfile } from '../profiles';
+import { pluginCount } from '../host-dlls';
+import { parseProfileFile, profileFileName, profileToText, type DeviceProfile, type SavedProfile } from '../profiles';
 import type { FoundProfile, MountActions } from './use-mount';
 
 /** Extensions offered by the profile import picker. */
-export const PROFILE_ACCEPT = '.json,application/json';
+export const PROFILE_ACCEPT = '.json,.js,.mjs,application/json,text/javascript';
 
 export interface ProfileActions {
   /** `folder`: a folder already collected that takes the profile's first waiting mount. */
@@ -54,12 +55,12 @@ export function useProfiles(ctrl: ShellController, mount: MountActions): Profile
     (files: FileList | null) => {
       void (async () => {
         for (const file of Array.from(files ?? [])) {
-          const r = parseProfile(await file.text());
+          const r = await parseProfileFile(file.name, await file.text());
           if (!r.ok) {
             toast.error(`${file.name} is not a valid profile`, { description: r.error });
             continue;
           }
-          const name = r.profile.name ?? file.name.replace(/(\.wince-profile)?\.json$/i, '');
+          const name = r.profile.name ?? file.name.replace(/(\.wince-profile)?\.(json|m?js)$/i, '');
           const saved = ctrl.saveProfile(name, r.profile);
           toast.success(`Imported "${saved.name}"`, { action: { label: 'Apply', onClick: () => applySaved(saved) } });
         }
@@ -75,8 +76,14 @@ export function useProfiles(ctrl: ShellController, mount: MountActions): Profile
   const onFound = useCallback(
     ({ folder, cePath, profile }: FoundProfile) => {
       const name = profile.name ?? folder.name;
+      const code = pluginCount(profile.hostDlls);
+      const parts = [
+        name !== folder.name ? `"${name}"` : '',
+        profile.script ? 'It is a script: applying it runs its code (from this folder) here and in the emulator worker.' : '',
+        code ? `Runs ${code} plugin DLL${code === 1 ? '' : 's'} (JavaScript/WebAssembly code from this folder) in the emulator worker.` : '',
+      ];
       toast.info(`"${folder.name}" has a device profile`, {
-        description: name !== folder.name ? `"${name}"` : undefined,
+        description: parts.filter(Boolean).join(' ') || undefined,
         duration: 15_000,
         action: {
           label: 'Apply',

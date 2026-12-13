@@ -1,10 +1,12 @@
 /**
  * Mounting an archive from a URL.
- * - zip, when the server honours Range requests and the size is known: only the end of central directory and the
- *   central directory are fetched now; every entry is a remote file the emulator worker reads on demand (stored:
- *   byte ranges; deflated: fetched and inflated on first read).
- * - Otherwise (7z, tar, Range ignored, size unknown): the whole archive is downloaded (streamed, with progress) and
- *   mounted like a local file.
+ * Streaming (opts.stream, the default), when the server honours Range requests and the size is known:
+ * - zip: only the end of central directory and the central directory are fetched now; every entry is a remote file the
+ *   emulator worker reads on demand (stored: byte ranges; deflated: fetched and inflated on first read).
+ * - 7z: only the headers are fetched now; files are extracted in the emulator worker on first read, downloading just
+ *   the solid block they live in.
+ * Otherwise (stream off, tar, Range ignored, size unknown): the whole archive is downloaded into a Blob (streamed, with
+ * progress) and mounted like a local file.
  */
 import type { CollectedFolder, ProgressFn } from '../mount';
 import { type ArchiveKind, archiveKindFromBytes, archiveKindFromName } from './detect';
@@ -12,6 +14,7 @@ import { HTTP_PARTIAL_CONTENT, SNIFF_BYTES } from './constants';
 import { type UrlOptions, downloadToFile, fetchOf, headSize, httpGet, httpSource, totalFromContentRange, urlFileName } from './http';
 import { collectFromArchive } from './collect';
 import { collectRemoteZip } from './zip';
+import { collectRemote7z } from './sevenzip';
 
 function absoluteUrl(url: string): string {
   const base = (globalThis as { location?: { href: string } }).location?.href;
@@ -62,6 +65,9 @@ export async function collectFromUrl(url: string, onProgress: ProgressFn = () =>
   const abs = absoluteUrl(url);
   const fileName = urlFileName(abs) || 'archive';
   onProgress(0, `Connecting to ${abs}`);
+  if (opts?.stream === false) {
+    return collectFromArchive(await downloadToFile(await httpGet(f, abs), fileName, onProgress), onProgress);
+  }
   const sizeFromHead = await headSize(f, abs);
   const r = await httpGet(f, abs, { Range: `bytes=0-${SNIFF_BYTES - 1}` });
 
@@ -75,8 +81,11 @@ export async function collectFromUrl(url: string, onProgress: ProgressFn = () =>
   if (kind === 'zip' && size !== null) {
     return collectRemoteZip(httpSource(f, abs, size, fileName), abs, fileName, onProgress);
   }
+  if (kind === '7z' && size !== null) {
+    return collectRemote7z(abs, size, fileName, onProgress);
+  }
   if (kind === null) throw new Error(`${abs} is not a zip, 7z or tar archive`);
-  // No random access for 7z (solid blocks) or tar, or the size is unknown: download everything.
+  // No random access for tar, or the size is unknown: download everything.
   const full = await httpGet(f, abs);
   return collectFromArchive(await downloadToFile(full, fileName, onProgress), onProgress);
 }

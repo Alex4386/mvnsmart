@@ -293,6 +293,25 @@ pub fn write_astr(emu: &mut Emu, addr: u32, s: &str, max_bytes: Option<usize>, c
     write(emu, addr, &bytes);
     n
 }
+/// True if every byte of [addr, addr+len) can be accessed (and written if `write`), paging it in as needed. Unlike
+/// read/write it reports no fault.
+pub fn is_accessible(emu: &mut Emu, addr: u32, len: usize, write: bool) -> bool {
+    if len == 0 {
+        return true;
+    }
+    let Some(last) = (len as u64).checked_sub(1).and_then(|l| addr.checked_add(u32::try_from(l).ok()?)) else { return false };
+    let mut p = addr & !PAGE_MASK;
+    loop {
+        if page(emu, p, write).is_none() {
+            return false;
+        }
+        match p.checked_add(PAGE_SIZE) {
+            Some(n) if n <= last => p = n,
+            _ => return true,
+        }
+    }
+}
+
 /// True if every byte of [addr, addr+len) is present (and writable if `write`). Does not page anything in.
 pub fn is_mapped(emu: &Emu, addr: u32, len: usize, write: bool) -> bool {
     if len == 0 {

@@ -3,7 +3,7 @@
 
 use super::constants::*;
 use super::guest::{self, classify, fail, set_pos, write_opt32, Target};
-use super::{comm_api, path, FileHandle};
+use super::{comm_api, path, stream_dev, FileHandle};
 use crate::api::{ApiCall, ApiResult, ApiTable};
 use crate::emu::Emu;
 use crate::{kernel, mem};
@@ -30,11 +30,18 @@ pub fn register(t: &mut ApiTable) {
 fn create_file_w(emu: &mut Emu, c: &mut ApiCall) -> ApiResult {
     let name_ptr = c.arg(emu, 0);
     let access = c.arg(emu, 1);
+    let share = c.arg(emu, 2);
     let disposition = c.arg(emu, 4);
     let flags = c.arg(emu, 5);
     let Some(raw) = guest::read_path(emu, name_ptr) else {
         return fail(emu, c, ERROR_INVALID_PARAMETER, INVALID_HANDLE_VALUE);
     };
+    // A stream driver registered under this name (RegisterDevice) comes first.
+    if path::is_device_name(&raw)
+        && let Some(r) = stream_dev::open(emu, c, &raw, access, share)
+    {
+        return r;
+    }
     let gps_device = || path::device_name(&raw).filter(|d| emu.cfg.gps.stream_for(d).is_some());
     if let Some(port) = path::com_port_name(&raw).or_else(gps_device) {
         return comm_api::open_port(emu, c, &port);
@@ -65,6 +72,9 @@ fn read_file(emu: &mut Emu, c: &mut ApiCall) -> ApiResult {
     let buf = c.arg(emu, 1);
     let n = c.arg(emu, 2);
     let pread = c.arg(emu, 3);
+    if let Some(r) = stream_dev::transfer(emu, c, h, buf, n, pread, false) {
+        return r;
+    }
     match classify(emu, h) {
         Target::File { file, pos, read, .. } => {
             write_opt32(emu, pread, 0);
@@ -98,6 +108,9 @@ fn write_file(emu: &mut Emu, c: &mut ApiCall) -> ApiResult {
     let buf = c.arg(emu, 1);
     let n = c.arg(emu, 2);
     let pwritten = c.arg(emu, 3);
+    if let Some(r) = stream_dev::transfer(emu, c, h, buf, n, pwritten, true) {
+        return r;
+    }
     match classify(emu, h) {
         Target::File { file, pos, write, .. } => {
             write_opt32(emu, pwritten, 0);

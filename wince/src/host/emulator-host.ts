@@ -15,12 +15,14 @@ import {
 import { Display } from './display';
 import { parseEmit, parseList, type StatsEvent } from './events';
 import { FontRasterizer } from './fonts';
+import { HostDllSet } from './host-dlls';
 import { buildImports } from './imports';
 import { MountRegistry } from './mounts';
 import { KeyValueStorage, openOverlayHandles, opfsRoot } from './opfs';
 import { MountFs } from './overlay-fs';
 import { MemSyncHandle, OverlayStore, type SyncHandle } from './overlay-store';
 import { RunLoop, browserScheduler } from './run-loop';
+import { sevenZipReaderFor } from './sevenzip-mount';
 import { utf8 } from './structs';
 import { WasmApi, fetchWasm } from './wasm';
 
@@ -53,6 +55,7 @@ export class EmulatorHost {
   private logTimer: ReturnType<typeof setTimeout> | null = null;
   private statsTimer: ReturnType<typeof setInterval> | null = null;
   private lastStats: StatsEvent = { mips: 0, frames: 0, apiCalls: 0 };
+  private hostDlls: HostDllSet | null = null;
 
   constructor(private readonly post: Post) {
     this.display = new Display(null, post);
@@ -100,6 +103,7 @@ export class EmulatorHost {
     this.display.setCanvas(canvas ?? null);
     try {
       if (!this.api) await this.instantiate(wasmUrl);
+      await this.prepareHostDlls();
       this.createEmu();
       this.post({ type: 'ready' });
     } catch (e) {
@@ -135,6 +139,10 @@ export class EmulatorHost {
         waveWrite: (id, pcm) => this.post({ type: 'wave', op: 'data', id, pcm: pcm.buffer as ArrayBuffer }, [pcm.buffer as ArrayBuffer]),
         waveReset: (id) => this.post({ type: 'wave', op: 'reset', id }),
         waveClose: (id) => this.post({ type: 'wave', op: 'close', id }),
+        hostCall: (dll, name, args) => {
+          const a = api!;
+          return this.hostDlls?.call(dll, name, args, { read: (p, n) => a.guestRead(p, n), write: (p, d) => a.guestWrite(p, d) }) ?? null;
+        },
         unknownImport: (m, n) => this.log(3, SOURCE, `wince.wasm called unknown import ${m}.${n} (ABI mismatch?)`),
       },
       () => api!.mem,
@@ -187,6 +195,7 @@ export class EmulatorHost {
     if (!this.trapped || !this.module || !this.config) return;
     try {
       await this.instantiate('');
+      await this.prepareHostDlls();
       this.createEmu();
       this.log(1, SOURCE, 'Emulator restarted after the trap');
     } catch (e) {
@@ -195,7 +204,13 @@ export class EmulatorHost {
     this.flushLogs();
   }
 
-  /** (Re)creates the emulator with the current config and re-attaches every mount. */
+  /** Compiles the config's host DLLs (and imports the profile script) for the next createEmu. */
+  private async prepareHostDlls(): Promise<void> {
+    const cfg = this.config!;
+    this.hostDlls = await HostDllSet.create(cfg, (l, t) => this.log(l, 'hostdll', t));
+  }
+
+  /** (Re)creates the emulator with the current config and re-attaches every mount. Call prepareHostDlls first. */
   private createEmu(): void {
     const api = this.api!;
     this.stopLoop();
@@ -204,7 +219,9 @@ export class EmulatorHost {
     this.registry.closeAllFds();
     const cfg = this.config!;
     this.display.resize(cfg.screenWidth, cfg.screenHeight);
-    const emu = api.newEmu(JSON.stringify(cfg));
+    this.hostDlls ??= new HostDllSet(cfg.hostDlls ?? [], (l, t) => this.log(l, 'hostdll', t));
+    const { profileScript: _script, ...plain } = cfg;
+    const emu = api.newEmu(JSON.stringify({ ...plain, hostDlls: this.hostDlls.config }));
     if (!emu) throw new Error('wce_emu_new failed (invalid configuration?)');
     this.emu = emu;
     this.configDirty = false;
@@ -240,7 +257,14 @@ export class EmulatorHost {
       store = new OverlayStore(new MemSyncHandle(), new MemSyncHandle());
     }
     if (warning) this.log(2, SOURCE, warning);
-    const fs = new MountFs(new BaseLayer(spec, fileReaderSyncReader()), store);
+    let sevenZip = null;
+    try {
+      sevenZip = await sevenZipReaderFor(spec, (text) => this.post({ type: 'busy', text }));
+    } catch (e) {
+      this.log(3, SOURCE, `Cannot load 7-Zip for ${spec.cePath}: ${(e as Error).message ?? e}`);
+    }
+    const busy = (text: string | null) => this.post({ type: 'busy', text });
+    const fs = new MountFs(new BaseLayer(spec, fileReaderSyncReader(), Date.now(), undefined, sevenZip, busy), store);
     const rec = this.registry.add(spec.cePath, fs, handles !== null);
     let ok = true;
     if (this.api && this.emu) ok = this.call('wce_emu_mount', 0, (a, emu) => a.mount(emu, spec.cePath, rec.id)) !== 0;
@@ -289,7 +313,7 @@ export class EmulatorHost {
     }
   }
 
-  run(exePath: string, cmdLine: string): void {
+  async run(exePath: string, cmdLine: string): Promise<void> {
     if (!this.api) {
       this.post({ type: 'state', state: 'exited', detail: 'The emulator is not ready' });
       return;
@@ -303,7 +327,10 @@ export class EmulatorHost {
     try {
       // Each run gets a fresh process; a changed config (resolution, registry seed...) applies here.
       // (No emulator at all: an earlier wce_emu_new failed; try again.)
-      if ((this.ranBefore || this.configDirty || !this.emu) && !this.tryCreateEmu()) {
+      // Plugin state starts fresh with each process too.
+      const fresh = this.ranBefore || this.configDirty || !this.emu;
+      if (fresh) await this.prepareHostDlls();
+      if (fresh && !this.tryCreateEmu()) {
         this.flushLogs();
         if (!this.terminalStateSent) this.post({ type: 'state', state: 'exited', detail: 'Cannot create the emulator (see the log)' });
         return;
@@ -350,13 +377,14 @@ export class EmulatorHost {
     this.loop.kick();
   }
 
-  setConfig(partial: Partial<EmulatorConfig>): void {
+  async setConfig(partial: Partial<EmulatorConfig>): Promise<void> {
     if (!this.config) return;
     this.config = { ...this.config, ...partial };
     this.configDirty = true;
     // Nothing runs and nothing ran: apply now, so listings and the next run see it.
     if (this.api && !this.running && (!this.ranBefore || !this.emu)) {
       const hadEmu = this.emu !== 0;
+      await this.prepareHostDlls();
       // A config that failed init (phase 'error' in the shell) was fixed: the emulator is usable now.
       if (this.tryCreateEmu() && !hadEmu) this.post({ type: 'ready' });
     }

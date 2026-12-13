@@ -1,61 +1,50 @@
 /**
- * Runs 7-Zip (the 7z-wasm package, an Emscripten build of the 7zz CLI) over an archive in its virtual file system and
- * hands out the extracted files one by one, deleting each from the in-memory FS as soon as it is handed out.
- * Shared by the extraction worker and the in-thread fallback.
+ * The 7z operations, shared by the archive worker (sevenzip.worker.ts) and the in-thread fallback (Node, tests):
+ * - list: the archive's items (only its headers are read);
+ * - read: one entry's data (profile files), extracted on demand.
+ * They are synchronous over a ByteSource: FileReaderSync / synchronous Range requests in the worker, memory otherwise.
  */
-import type { SevenZipModule } from '7z-wasm';
+import type { SevenZipArchive, SevenZipEntry } from '../../shared/protocol';
+import type { BlobReader } from '../../host/read-cache';
+import { type ByteSource, type ListedEntry, SevenZipSession } from '../../host/sevenzip';
+import { SevenZipReader } from '../../host/sevenzip-reader';
 
-export const SEVENZIP_OUT_DIR = '/out';
-/** 7zz exit codes: 0 = OK, 1 = warning. */
-const EXIT_WARNING = 1;
+export type SevenZipRequest =
+  | { op: 'list'; archive: SevenZipArchive }
+  | { op: 'read'; entry: SevenZipEntry };
 
-/** Messages of the extraction worker (sevenzip.worker.ts). Files are posted as File objects (no copy). */
-export type SevenZipWorkerRequest = { archive: File };
-export type SevenZipWorkerMessage =
-  | { type: 'dir'; path: string }
-  | { type: 'file'; path: string; file: File }
-  | { type: 'done' }
+export type SevenZipMessage =
+  | { type: 'listed'; entries: ListedEntry[] }
+  | { type: 'data'; file: File }
   | { type: 'error'; message: string };
 
-export interface ExtractSink {
-  dir(path: string): void;
-  file(path: string, data: Uint8Array, mtime: number): void;
+export interface RunEnv {
+  session: SevenZipSession;
+  /** A synchronous source over the archive's bytes. */
+  source(a: SevenZipArchive): ByteSource;
+  readBlob: BlobReader;
+  /** Builds Blobs that readBlob can read (defaults to new Blob). */
+  makeBlob?: (parts: (Uint8Array | Blob)[]) => Blob;
+  post(m: SevenZipMessage): void;
 }
 
-/**
- * Extracts everything from `archivePath`. `errors` collects the CLI's stderr lines for the error message.
- * A dummy password is passed so that encrypted archives fail instead of prompting on stdin.
- */
-export function extractAll(sz: SevenZipModule, archivePath: string, errors: string[], sink: ExtractSink): void {
-  sz.FS.mkdir(SEVENZIP_OUT_DIR);
-  let code: number;
-  try {
-    code = sz.callMain(['x', archivePath, `-o${SEVENZIP_OUT_DIR}`, '-y', '-p-', '-bso0', '-bsp0']) as unknown as number;
-  } catch (e) {
-    // C++ exceptions surface as numbers (seen for archives with encrypted headers).
-    const detail = errors.filter((l) => l.trim()).join(' ').trim() || (e instanceof Error ? e.message : `exception ${String(e)}`);
-    throw new Error(`7-Zip could not read the archive (encrypted or corrupt?): ${detail}`);
-  }
-  if (typeof code === 'number' && code > EXIT_WARNING) {
-    const detail = errors.filter((l) => l.trim()).join(' ').trim() || `exit code ${code}`;
-    const hint = /password/i.test(detail) ? ' (password-protected archives are not supported)' : '';
-    throw new Error(`7-Zip failed${hint}: ${detail}`);
-  }
-  const walk = (abs: string, rel: string): void => {
-    for (const name of sz.FS.readdir(abs)) {
-      if (name === '.' || name === '..') continue;
-      const childAbs = `${abs}/${name}`;
-      const childRel = rel ? `${rel}/${name}` : name;
-      const st = sz.FS.stat(childAbs);
-      if (sz.FS.isDir(st.mode)) {
-        sink.dir(childRel);
-        walk(childAbs, childRel);
-      } else if (sz.FS.isFile(st.mode)) {
-        const data = sz.FS.readFile(childAbs);
-        sz.FS.unlink(childAbs);
-        sink.file(childRel, data, st.mtime.getTime());
-      }
+function baseName(p: string): string {
+  return p.slice(p.lastIndexOf('/') + 1);
+}
+
+export function run7z(req: SevenZipRequest, env: RunEnv): void {
+  const { session } = env;
+  switch (req.op) {
+    case 'list': {
+      env.post({ type: 'listed', entries: session.list(session.attach(env.source(req.archive))) });
+      return;
     }
-  };
-  walk(SEVENZIP_OUT_DIR, '');
+    case 'read': {
+      const e = req.entry;
+      const reader = new SevenZipReader(session, { readBlob: env.readBlob, makeBlob: env.makeBlob, sourceFor: env.source });
+      const blob = e.size === 0 ? new Blob([]) : reader.blobOf(e);
+      env.post({ type: 'data', file: new File([blob], baseName(e.path), { lastModified: e.mtime }) });
+      return;
+    }
+  }
 }

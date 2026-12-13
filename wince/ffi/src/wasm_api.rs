@@ -33,14 +33,14 @@ fn in_bounds(ptr: u32, len: u32) -> bool {
     (ptr as usize).checked_add(len as usize).is_some_and(|end| end <= mem_bytes()) && (len == 0 || ptr != 0)
 }
 
-fn bytes<'a>(ptr: u32, len: u32) -> Option<&'a [u8]> {
+pub(crate) fn bytes<'a>(ptr: u32, len: u32) -> Option<&'a [u8]> {
     if len == 0 {
         return Some(&[]);
     }
     in_bounds(ptr, len).then(|| unsafe { std::slice::from_raw_parts(ptr as usize as *const u8, len as usize) })
 }
 
-fn bytes_mut<'a>(ptr: u32, len: u32) -> Option<&'a mut [u8]> {
+pub(crate) fn bytes_mut<'a>(ptr: u32, len: u32) -> Option<&'a mut [u8]> {
     if len == 0 {
         return Some(&mut []);
     }
@@ -105,7 +105,8 @@ pub unsafe extern "C" fn wce_free(ptr: u32, len: u32) {
 #[unsafe(no_mangle)]
 pub extern "C" fn wce_emu_new(cfg_ptr: u32, cfg_len: u32) -> u32 {
     let cfg = bytes(cfg_ptr, cfg_len).unwrap_or(b"");
-    let Some(emu) = ops::new_emu(Box::new(wasm_platform()), cfg) else { return 0 };
+    let Some(mut emu) = ops::new_emu(Box::new(wasm_platform()), cfg) else { return 0 };
+    emu.set_host_dlls(Box::new(crate::wasm_hostdll::WasmHostDlls));
     EMUS.with(|t| {
         let Ok(mut t) = t.try_borrow_mut() else { return 0 };
         let slot = t.iter().position(|e| matches!(e, Slot::Free)).unwrap_or_else(|| {

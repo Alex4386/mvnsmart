@@ -1,18 +1,25 @@
 /**
  * Synchronous reads of zip entries served over HTTP Range requests (MountFile.remote). The worker cannot await, so
  * ranges are fetched with synchronous XMLHttpRequest (allowed in dedicated workers).
- * - Stored entries: byte ranges of the archive, through a block cache.
- * - Deflated entries: the compressed span is fetched once and inflated (fflate); results are kept in a byte-bounded
- *   LRU keyed by url + entry offset. An entry larger than the bound is still kept while it is the most recent one.
+ * Nothing is fetched or decompressed twice in a worker: results are kept as Blobs (the browser may page large Blobs
+ * out to disk), shared by every mount of the same URL.
+ * - Stored entries: the archive is fetched in REMOTE_CHUNK pieces, each kept as a Blob.
+ * - Deflated entries: deflate has no random access, so an entry is inflated as a stream, only as far as reads need:
+ *   compressed data is fetched in REMOTE_INFLATE_FEED pieces and pushed through a streaming inflater, whose output is
+ *   kept as REMOTE_INFLATE_PART Blobs. A later read past the inflated end continues from the saved inflater.
+ * Small reads go through a block cache of hot blocks over both.
  */
-import { inflateSync } from 'fflate';
+import { Inflate } from 'fflate';
 import type { RemoteZipEntry } from '../shared/protocol';
 import {
   HTTP_OK,
   HTTP_PARTIAL_CONTENT,
-  REMOTE_BLOCK,
-  REMOTE_INFLATE_CACHE_MAX_BYTES,
+  REMOTE_BUSY_MIN_BYTES,
+  REMOTE_CHUNK,
+  REMOTE_INFLATE_FEED,
+  REMOTE_INFLATE_PART,
   REMOTE_LOCAL_HEADER_PROBE,
+  REMOTE_PROGRESS_MS,
   ZIP_LOCAL_EXTRA_LEN_OFFSET,
   ZIP_LOCAL_HEADER_SIZE,
   ZIP_LOCAL_NAME_LEN_OFFSET,
@@ -20,10 +27,11 @@ import {
   ZIP_METHOD_DEFLATE,
   ZIP_METHOD_STORED,
 } from './constants';
-import { BlockCache } from './read-cache';
+import { BlockCache, type BlobReader } from './read-cache';
 
 /** Reads bytes [start, end) of the resource at `url` synchronously; may return fewer bytes at the end of the resource. */
 export type RangeFetcher = (url: string, start: number, end: number) => Uint8Array;
+export type BlobMaker = (parts: (Uint8Array | Blob)[]) => Blob;
 
 /** Synchronous XHR with a Range header (workers only). Accepts 206, or 200 with the whole body (then slices it). */
 export function syncXhrRangeFetcher(): RangeFetcher {
@@ -47,41 +55,125 @@ export function syncXhrRangeFetcher(): RangeFetcher {
   };
 }
 
+/** Partly inflated deflated entry: its output so far as Blob parts, and the inflater to continue from. */
+export interface InflateState {
+  /** Output Blobs and where each starts in the entry. */
+  parts: { start: number; blob: Blob }[];
+  /** Output bytes in `parts`. */
+  produced: number;
+  /** Compressed bytes pushed so far. */
+  consumed: number;
+  inflater: Inflate;
+  /** Output of the last push not yet turned into a part. */
+  pending: Uint8Array[];
+  pendingBytes: number;
+  done: boolean;
+}
+
+/** Downloaded data kept as Blobs by key (URL + part), and inflate progress by entry. */
+export interface RemoteBlobStore {
+  blobs: Map<string, Blob>;
+  inflates: Map<string, InflateState>;
+}
+
+export function newRemoteBlobStore(): RemoteBlobStore {
+  return { blobs: new Map(), inflates: new Map() };
+}
+
+/** The worker's store: survives remounts and emulator restarts, so nothing is downloaded twice. */
+export const sharedRemoteBlobs: RemoteBlobStore = newRemoteBlobStore();
+
+/** Fetches `n` bytes at `start`, failing on a short response. */
+export function fetchExact(fetchRange: RangeFetcher, url: string, start: number, n: number): Uint8Array {
+  const got = fetchRange(url, start, start + n);
+  if (got.length < n) throw new Error(`Range read of ${url} at ${start}: short response (${got.length} of ${n} bytes)`);
+  return got.length === n ? got : got.subarray(0, n);
+}
+
+export interface RemoteZipOptions {
+  readBlob: BlobReader;
+  makeBlob?: BlobMaker;
+  store?: RemoteBlobStore;
+  /** Fetch unit for stored data. */
+  chunk?: number;
+  /** Compressed bytes per fetch, and output bytes per Blob part, of deflated entries. */
+  inflateFeed?: number;
+  inflatePart?: number;
+  /** Progress of a long inflate (text), null when it ends. */
+  onBusy?: (text: string | null) => void;
+  /** Name of an entry for progress messages. */
+  nameOf?: (e: RemoteZipEntry) => string;
+  now?: () => number;
+}
+
+const mb = (n: number) => `${(n / (1024 * 1024)).toFixed(1)} MB`;
+
 export class RemoteZipReader {
-  private readonly stored: BlockCache<RemoteZipEntry>;
-  /** Inflated entries; insertion order = recency. */
-  private readonly inflated = new Map<string, Uint8Array>();
-  private inflatedBytes = 0;
+  /** Hot blocks of every entry. */
+  private readonly hot: BlockCache<RemoteZipEntry>;
+  private readonly readBlob: BlobReader;
+  private readonly makeBlob: BlobMaker;
+  private readonly store: RemoteBlobStore;
+  private readonly chunk: number;
+  private readonly feed: number;
+  private readonly part: number;
+  private readonly onBusy: (text: string | null) => void;
+  private readonly nameOf: (e: RemoteZipEntry) => string;
+  private readonly now: () => number;
 
   constructor(
-    private readonly fetchRange: RangeFetcher = syncXhrRangeFetcher(),
-    blockSize = REMOTE_BLOCK,
-    private readonly inflateMax = REMOTE_INFLATE_CACHE_MAX_BYTES,
+    private readonly fetchRange: RangeFetcher,
+    opts: RemoteZipOptions,
   ) {
-    this.stored = new BlockCache<RemoteZipEntry>(
-      (e, pos, len) => this.exact(e.url, this.dataOffset(e) + pos, this.dataOffset(e) + pos + len),
-      blockSize,
+    this.readBlob = opts.readBlob;
+    this.makeBlob = opts.makeBlob ?? ((parts) => new Blob(parts as BlobPart[]));
+    this.store = opts.store ?? sharedRemoteBlobs;
+    this.chunk = opts.chunk ?? REMOTE_CHUNK;
+    this.feed = opts.inflateFeed ?? REMOTE_INFLATE_FEED;
+    this.part = opts.inflatePart ?? REMOTE_INFLATE_PART;
+    this.onBusy = opts.onBusy ?? (() => undefined);
+    this.nameOf = opts.nameOf ?? ((e) => `entry at ${e.headerOffset}`);
+    this.now = opts.now ?? (() => Date.now());
+    this.hot = new BlockCache<RemoteZipEntry>((e, pos, len) =>
+      e.method === ZIP_METHOD_STORED ? this.archive(e.url, this.dataOffset(e) + pos, len) : this.inflatedRange(e, pos, len),
     );
   }
 
   /** Reads [pos, pos+len) of the entry's uncompressed data. The caller clamps to the entry size. */
   read(e: RemoteZipEntry, pos: number, len: number): Uint8Array {
     if (len <= 0) return new Uint8Array(0);
-    if (e.method === ZIP_METHOD_STORED) return this.stored.read(e, e.size, pos, len);
-    if (e.method === ZIP_METHOD_DEFLATE) return this.inflate(e).slice(pos, pos + len);
-    throw new Error(`Unsupported compression method ${String(e.method)} in ${e.url}`);
+    if (e.method !== ZIP_METHOD_STORED && e.method !== ZIP_METHOD_DEFLATE) {
+      throw new Error(`Unsupported compression method ${String(e.method)} in ${e.url}`);
+    }
+    return this.hot.read(e, e.size, pos, len);
   }
 
+  /** Drops the hot blocks; downloaded and inflated data stays in the store. */
   clear(): void {
-    this.stored.clear();
-    this.inflated.clear();
-    this.inflatedBytes = 0;
+    this.hot.clear();
   }
 
-  private exact(url: string, start: number, end: number): Uint8Array {
-    const got = this.fetchRange(url, start, end);
-    if (got.length < end - start) throw new Error(`Range read of ${url} at ${start}: short response (${got.length} of ${end - start} bytes)`);
-    return got.length === end - start ? got : got.subarray(0, end - start);
+  /** [start, start+len) of the archive at `url`, from its chunk Blobs (each fetched on first use). */
+  private archive(url: string, start: number, len: number): Uint8Array {
+    const out = new Uint8Array(len);
+    let n = 0;
+    while (n < len) {
+      const i = Math.floor((start + n) / this.chunk);
+      const key = `${url}#chunk${this.chunk}:${i}`;
+      let blob = this.store.blobs.get(key);
+      if (!blob) {
+        // The last chunk may be short: take what the server has.
+        const got = this.fetchRange(url, i * this.chunk, (i + 1) * this.chunk);
+        blob = this.makeBlob([got.length > this.chunk ? got.subarray(0, this.chunk) : got]);
+        this.store.blobs.set(key, blob);
+      }
+      const o = start + n - i * this.chunk;
+      const take = Math.min(len - n, blob.size - o);
+      if (take <= 0) throw new Error(`Range read of ${url} at ${start + n}: beyond the end of the archive`);
+      out.set(this.readBlob(blob, o, take), n);
+      n += take;
+    }
+    return out;
   }
 
   /** Resolves (and remembers on the entry) where its data starts: the local header's name/extra lengths can differ from the central directory. */
@@ -96,25 +188,95 @@ export class RemoteZipReader {
     return e.dataOffset;
   }
 
-  private inflate(e: RemoteZipEntry): Uint8Array {
-    const key = `${e.url}#${e.headerOffset}`;
-    const hit = this.inflated.get(key);
-    if (hit) {
-      this.inflated.delete(key);
-      this.inflated.set(key, hit);
-      return hit;
+  private inflateState(e: RemoteZipEntry): InflateState {
+    const key = `${e.url}#inflate:${e.headerOffset}`;
+    let st = this.store.inflates.get(key);
+    if (!st) {
+      const s: InflateState = { parts: [], produced: 0, consumed: 0, inflater: new Inflate(), pending: [], pendingBytes: 0, done: false };
+      s.inflater.ondata = (data, final) => {
+        if (data.length) {
+          // Copy: the inflater may reuse its buffer.
+          s.pending.push(data.slice());
+          s.pendingBytes += data.length;
+        }
+        if (final) s.done = true;
+      };
+      this.store.inflates.set(key, s);
+      st = s;
     }
-    const start = this.dataOffset(e);
-    const raw = this.exact(e.url, start, start + e.csize);
-    const out = inflateSync(raw, { out: new Uint8Array(e.size) });
-    if (out.length !== e.size) throw new Error(`Inflated size ${out.length} of ${e.url} entry at ${e.headerOffset} differs from ${e.size}`);
-    this.inflated.set(key, out);
-    this.inflatedBytes += out.length;
-    for (const [k, v] of this.inflated) {
-      if (this.inflatedBytes <= this.inflateMax || k === key) break;
-      this.inflated.delete(k);
-      this.inflatedBytes -= v.length;
+    return st;
+  }
+
+  /** Turns pending output into parts: whole REMOTE_INFLATE_PART pieces, or everything when `all`. */
+  private flush(st: InflateState, all: boolean): void {
+    while (st.pendingBytes >= this.part || (all && st.pendingBytes > 0)) {
+      const n = Math.min(this.part, st.pendingBytes);
+      const buf = new Uint8Array(n);
+      let k = 0;
+      while (k < n) {
+        const head = st.pending[0];
+        const take = Math.min(n - k, head.length);
+        buf.set(head.subarray(0, take), k);
+        k += take;
+        if (take === head.length) st.pending.shift();
+        else st.pending[0] = head.subarray(take);
+      }
+      st.pendingBytes -= n;
+      st.parts.push({ start: st.produced, blob: this.makeBlob([buf]) });
+      st.produced += n;
     }
-    return out;
+  }
+
+  /** Inflates until the output covers `end` (or the entry ends). */
+  private inflateTo(e: RemoteZipEntry, st: InflateState, end: number): void {
+    if (st.produced >= end || st.done) return;
+    const base = this.dataOffset(e);
+    const from = st.produced;
+    const busy = end - from >= REMOTE_BUSY_MIN_BYTES;
+    let last = 0;
+    try {
+      while (st.produced + st.pendingBytes < end && !st.done) {
+        if (st.consumed >= e.csize) throw new Error(`${this.nameOf(e)}: deflate data ended before ${e.size} bytes`);
+        const n = Math.min(this.feed, e.csize - st.consumed);
+        const raw = fetchExact(this.fetchRange, e.url, base + st.consumed, n);
+        st.consumed += n;
+        st.inflater.push(raw, st.consumed >= e.csize);
+        this.flush(st, false);
+        const t = this.now();
+        if (busy && t - last >= REMOTE_PROGRESS_MS) {
+          last = t;
+          this.onBusy(`Decompressing ${this.nameOf(e)}: ${mb(st.produced + st.pendingBytes)} of ${mb(e.size)}`);
+        }
+      }
+      this.flush(st, true);
+      if (st.done && st.produced !== e.size) throw new Error(`Inflated size ${st.produced} of ${this.nameOf(e)} differs from ${e.size}`);
+    } finally {
+      if (busy) this.onBusy(null);
+    }
+  }
+
+  /** [pos, pos+len) of a deflated entry's output. */
+  private inflatedRange(e: RemoteZipEntry, pos: number, len: number): Uint8Array {
+    const st = this.inflateState(e);
+    this.inflateTo(e, st, pos + len);
+    const out = new Uint8Array(len);
+    let n = 0;
+    // Binary search for the part holding pos.
+    let lo = 0;
+    let hi = st.parts.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (st.parts[mid].start <= pos) lo = mid;
+      else hi = mid - 1;
+    }
+    for (let i = lo; i < st.parts.length && n < len; i++) {
+      const p = st.parts[i];
+      const o = pos + n - p.start;
+      const take = Math.min(len - n, p.blob.size - o);
+      if (take <= 0) continue;
+      out.set(this.readBlob(p.blob, o, take), n);
+      n += take;
+    }
+    return n === len ? out : out.slice(0, n);
   }
 }
