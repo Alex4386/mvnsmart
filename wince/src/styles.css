@@ -1,0 +1,155 @@
+@import 'tailwindcss';
+
+/* Classic Windows CE 5.0 system colours (COLOR_* defaults) and the Tahoma UI font. */
+@theme {
+	--color-ce-desktop: #008080;
+	--color-ce-face: #c0c0c0;
+	--color-ce-light: #ffffff;
+	--color-ce-shadow: #808080;
+	--color-ce-dark: #000000;
+	--color-ce-title: #000080;
+	--color-ce-title-inactive: #808080;
+	--color-ce-highlight: #000080;
+	--color-ce-window: #ffffff;
+	--color-ce-tooltip: #ffffe1;
+	--font-ce: Tahoma, Verdana, 'Segoe UI', 'Malgun Gothic', 'Apple SD Gothic Neo', 'Noto Sans KR', sans-serif;
+}
+
+html,
+body,
+#app {
+	height: 100%;
+	margin: 0;
+}
+
+body {
+	background: #1f2328;
+	color: #e6e6e6;
+	font-family: var(--font-ce);
+}
+
+.ce {
+	font-family: var(--font-ce);
+	font-size: 11px;
+	color: #000;
+	-webkit-font-smoothing: none;
+}
+
+/* 3D borders as CE draws them (DrawEdge EDGE_RAISED / EDGE_SUNKEN). */
+.ce-raised {
+	background: var(--color-ce-face);
+	box-shadow:
+		inset -1px -1px 0 var(--color-ce-dark),
+		inset 1px 1px 0 var(--color-ce-light),
+		inset -2px -2px 0 var(--color-ce-shadow);
+}
+.ce-sunken {
+	box-shadow:
+		inset 1px 1px 0 var(--color-ce-shadow),
+		inset -1px -1px 0 var(--color-ce-light),
+		inset 2px 2px 0 var(--color-ce-dark);
+}
+.ce-thin-sunken {
+	box-shadow:
+		inset 1px 1px 0 var(--color-ce-shadow),
+		inset -1px -1px 0 var(--color-ce-light);
+}
+
+.ce-btn {
+	background: var(--color-ce-face);
+	box-shadow:
+		inset -1px -1px 0 var(--color-ce-dark),
+		inset 1px 1px 0 var(--color-ce-light),
+		inset -2px -2px 0 var(--color-ce-shadow);
+	padding: 2px 8px;
+	min-height: 21px;
+	color: #000;
+	font: inherit;
+	cursor: default;
+	border: none;
+}
+.ce-btn:active:not(:disabled),
+.ce-btn[aria-pressed='true'] {
+	box-shadow:
+		inset 1px 1px 0 var(--color-ce-dark),
+		inset -1px -1px 0 var(--color-ce-light),
+		inset 2px 2px 0 var(--color-ce-shadow);
+	padding: 3px 7px 1px 9px;
+}
+.ce-btn:disabled {
+	color: var(--color-ce-shadow);
+	text-shadow: 1px 1px 0 var(--color-ce-light);
+}
+.ce-btn:focus-visible,
+.ce-focus:focus-visible {
+	outline: 1px dotted #000;
+	outline-offset: -4px;
+}
+
+.ce-input {
+	background: var(--color-ce-window);
+	box-shadow:
+		inset 1px 1px 0 var(--color-ce-shadow),
+		inset -1px -1px 0 var(--color-ce-light),
+		inset 2px 2px 0 var(--color-ce-dark);
+	border: none;
+	padding: 3px 4px;
+	font: inherit;
+	color: #000;
+}
+.ce-input:focus-visible {
+	outline: 1px dotted #000;
+	outline-offset: 1px;
+}
+
+.ce-title {
+	background: var(--color-ce-title);
+	color: #fff;
+	font-weight: bold;
+}
+
+.ce-selected {
+	background: var(--color-ce-highlight);
+	color: #fff;
+}
+
+/* The emulated screen: crisp pixels at any zoom. */
+.pixelated {
+	image-rendering: pixelated;
+	image-rendering: crisp-edges;
+}
+
+/* Host panels (outside the device). */
+.panel-input {
+	background: #0d1117;
+	border: 1px solid #3a3f47;
+	border-radius: 4px;
+	padding: 3px 6px;
+	color: #e6e6e6;
+	font: inherit;
+}
+.panel-input:focus-visible,
+.panel-btn:focus-visible {
+	outline: 2px solid #4c8dff;
+	outline-offset: 1px;
+}
+.panel-btn {
+	background: #2d333b;
+	border: 1px solid #444c56;
+	border-radius: 4px;
+	padding: 3px 10px;
+	color: #e6e6e6;
+	font: inherit;
+	cursor: pointer;
+}
+.panel-btn:hover:not(:disabled) {
+	background: #373e47;
+}
+.panel-btn:disabled {
+	opacity: 0.5;
+	cursor: default;
+}
+.panel-btn[aria-pressed='true'] {
+	background: #1f6feb;
+	border-color: #388bfd;
+}
