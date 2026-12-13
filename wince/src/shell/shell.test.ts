@@ -79,7 +79,7 @@ describe('settings', () => {
   });
 
   it('builds the emulator config and sanitizes stored settings', () => {
-    expect(toEmulatorConfig(DEFAULT_SETTINGS)).toEqual({ screenWidth: 480, screenHeight: 272, registrySeed: [], gpsPorts: [], traceApi: false });
+    expect(toEmulatorConfig(DEFAULT_SETTINGS)).toEqual({ screenWidth: 320, screenHeight: 240, registrySeed: [], gpsPorts: [], traceApi: false });
     const s = sanitizeSettings({ zoom: '7', resolution: 'custom', customWidth: 99999, customHeight: 300, gpsPorts: ['COM2:', 'LPT1:'], traceApi: 'yes' });
     expect(s.zoom).toBe(DEFAULT_SETTINGS.zoom);
     expect(s.gpsPorts).toEqual(['COM2:']);

@@ -11,7 +11,7 @@ use wince_hle::platform::*;
 fn config_accepts_nulls_as_defaults() {
     let c = parse_config(br#"{"screenWidth":null,"screenHeight":272,"registrySeed":null,"gpsPorts":null,"traceApi":null}"#)
         .unwrap();
-    assert_eq!((c.screen_width, c.screen_height, c.trace_api), (480, 272, false));
+    assert_eq!((c.screen_width, c.screen_height, c.trace_api), (320, 272, false));
     assert!(c.registry_seed.is_empty() && c.gps_ports.is_empty());
     // A seed without a value name (or with null) sets the key's default value.
     let c = parse_config(br#"{"registrySeed":[{"key":"HKEY_CURRENT_USER\\X","value":null,"type":"REG_SZ","data":"d"}]}"#)

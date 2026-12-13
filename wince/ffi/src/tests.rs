@@ -12,7 +12,7 @@ use wince_hle::{DirEntry, InputEvent, PointerAction};
 #[test]
 fn config_defaults_and_empty() {
     let c = parse_config(b"").unwrap();
-    assert_eq!((c.screen_width, c.screen_height, c.trace_api), (480, 272, false));
+    assert_eq!((c.screen_width, c.screen_height, c.trace_api), (320, 240, false));
     let c = parse_config(b"{}").unwrap();
     assert!(c.registry_seed.is_empty() && c.gps_ports.is_empty());
 }

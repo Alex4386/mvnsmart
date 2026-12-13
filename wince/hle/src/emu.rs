@@ -37,7 +37,7 @@ pub struct Config {
 
 impl Default for Config {
     fn default() -> Self {
-        Config { screen_width: 480, screen_height: 272, registry_seed: Vec::new(), gps_ports: Vec::new(), trace_api: false }
+        Config { screen_width: 320, screen_height: 240, registry_seed: Vec::new(), gps_ports: Vec::new(), trace_api: false }
     }
 }
 

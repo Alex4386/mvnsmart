@@ -58,8 +58,8 @@ export const SETTINGS_STORAGE_KEY = 'wince.shell.settings.v1';
 
 /** Screen resolutions offered in Settings. */
 export const RESOLUTION_PRESETS: ReadonlyArray<{ id: string; label: string; width: number; height: number }> = [
-  { id: 'device-default', label: '480 × 272 (device)', width: 480, height: 272 },
-  { id: 'qvga', label: '320 × 240 (QVGA)', width: 320, height: 240 },
+  { id: 'device-default', label: '320 × 240 (QVGA)', width: 320, height: 240 },
+  { id: 'wqvga', label: '480 × 272 (WQVGA)', width: 480, height: 272 },
   { id: 'wvga-portrait', label: '480 × 800 (WVGA portrait)', width: 480, height: 800 },
   { id: 'wvga', label: '800 × 480 (WVGA)', width: 800, height: 480 },
 ];

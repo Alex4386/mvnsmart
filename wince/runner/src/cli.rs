@@ -21,7 +21,7 @@ OPTIONS:
   --trace-from N           Like --trace-api, but only once N guest instructions have run
   --gps-nmea FILE          Feed NMEA sentences from FILE, one epoch per second
   --tap X,Y@SECONDS        Tap the screen at (X,Y) SECONDS after start (repeatable)
-  --screen WxH             Screen size (default 480x272)
+  --screen WxH             Screen size (default 320x240)
   --frames DIR             Write PNG frames to DIR (the last frame on exit as last.png)
   --frame-every N          Also write every Nth presented frame (default 0 = only on exit)
   --font PATH              TrueType font for text (default C:\\Windows\\Fonts\\malgun.ttf if present,
@@ -75,7 +75,7 @@ impl Default for Options {
             trace_from: None,
             gps_nmea: None,
             taps: Vec::new(),
-            screen: (480, 272),
+            screen: (320, 240),
             frames: None,
             frame_every: 0,
             font: None,

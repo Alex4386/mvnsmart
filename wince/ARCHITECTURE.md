@@ -5,7 +5,7 @@
 Run unmodified Windows CE 5.0 ARM applications in a browser tab, and natively through a C API.
 
 The minimum target is `examples/app`, a Korean navigation app for the target device. That
-device has an ARM920T (ARMv4T) CPU, a 480x272 screen and a GPS on a COM port.
+device has an ARM920T (ARMv4T) CPU, a 320x240 (QVGA) screen and a GPS on a COM port.
 
 What the target needs (see `docs/api-ownership.md` and `tools/app-imports.txt`):
 - Every PE image is machine type THUMB (0x1C2), and the code mixes ARM and Thumb.
