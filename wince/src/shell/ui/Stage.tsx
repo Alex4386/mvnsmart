@@ -2,7 +2,7 @@
  * The device screen. The canvas is handed to the worker once and never recreated; while nothing runs an empty state
  * covers it. Pointer and keyboard input are mapped to guest coordinates and virtual keys.
  */
-import { FolderOpen, Minimize, MonitorSmartphone } from 'lucide-react';
+import { FolderOpen, Minimize, MonitorSmartphone, VolumeX } from 'lucide-react';
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty';
 import { cn } from '@/lib/utils';
@@ -167,6 +167,18 @@ export function Stage({ ctrl, emptyActions, immersive = false, onExitImmersive, 
               </Empty>
             )}
             {state.busy && <BusyOverlay p={state.busy} onStop={state.running ? () => ctrl.stop() : null} />}
+            {/* Muted by the browser (Safari after the page was hidden): sound comes back only from a gesture. */}
+            {state.audioBlocked && state.running && (
+              <button
+                type="button"
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={() => ctrl.audio.unlock()}
+                className="absolute top-2 right-2 flex items-center gap-1.5 rounded-md bg-black/75 px-2 py-1.5 text-xs text-white hover:bg-black/85"
+              >
+                <VolumeX className="size-3.5" />
+                Tap for sound
+              </button>
+            )}
           </div>
         </div>
         <p className={cn('text-xs text-muted-foreground tabular-nums', immersive && 'hidden')}>

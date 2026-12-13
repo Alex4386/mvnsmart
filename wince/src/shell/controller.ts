@@ -88,13 +88,18 @@ export interface ShellState {
   profiles: SavedProfile[];
   /** What the worker is blocked on (extracting or decompressing archive data) and how far it got, or null. */
   busy: BusyProgress | null;
+  /** The program plays sound the browser keeps muted until a tap or key press (Safari after the page was hidden). */
+  audioBlocked: boolean;
 }
 
 export class ShellController {
   /** Shared with the worker: set on stop (see shared/cancel.ts). */
   private readonly cancel = CancelFlag.create();
   readonly logs = new LogStore();
-  readonly audio = new AudioPlayer((t) => this.log('warn', 'audio', t));
+  readonly audio = new AudioPlayer(
+    (t) => this.log('warn', 'audio', t),
+    (blocked) => this.set({ audioBlocked: blocked }),
+  );
   readonly gps: GpsController;
   private client: EmulatorClient | null = null;
   private listeners = new Set<() => void>();
@@ -111,6 +116,7 @@ export class ShellController {
       running: null,
       lastExit: null,
       busy: null,
+      audioBlocked: false,
       stats: { mips: 0, fps: 0, apiCalls: 0, startedAt: null },
       settings,
       screen: resolveResolution(settings),

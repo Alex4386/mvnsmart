@@ -88,6 +88,56 @@ describe('audio player', () => {
     expect(a.playing()).toBe(0);
   });
 
+  it('reports sound muted by the browser until a gesture brings the output back', async () => {
+    let ctx: { state: string; onstatechange: (() => void) | null } | null = null;
+    class MutedCtx {
+      state = 'suspended';
+      onstatechange: (() => void) | null = null;
+      sampleRate = 44100;
+      destination = {};
+      constructor() {
+        ctx = this;
+      }
+      createGain() {
+        return { gain: { value: 1 }, connect() {} };
+      }
+      createBuffer() {
+        return {};
+      }
+      createBufferSource() {
+        return { connect() {}, disconnect() {}, start() {}, onended: null };
+      }
+      resume() {
+        this.state = 'running';
+        this.onstatechange?.();
+        return Promise.resolve();
+      }
+      close() {
+        return Promise.resolve();
+      }
+    }
+    vi.stubGlobal('AudioContext', MutedCtx);
+    const seen: boolean[] = [];
+    const p = new AudioPlayer(() => undefined, (b) => seen.push(b));
+    p.handleWave({ type: 'wave', op: 'open', id: 1, channels: 1, rate: 8000 });
+    // Data while suspended: its resume (no gesture) is refused here by keeping the state.
+    const resume = MutedCtx.prototype.resume;
+    MutedCtx.prototype.resume = () => Promise.resolve();
+    p.handleWave({ type: 'wave', op: 'data', id: 1, pcm: new ArrayBuffer(4) });
+    expect(p.isBlocked).toBe(true);
+    MutedCtx.prototype.resume = resume;
+    p.unlock(); // the tap
+    await flush();
+    expect(p.isBlocked).toBe(false);
+    // Hidden page: Safari interrupts the context again.
+    ctx!.state = 'interrupted';
+    ctx!.onstatechange?.();
+    expect(p.isBlocked).toBe(true);
+    p.stop(null); // the program ended: nothing to hear
+    expect(p.isBlocked).toBe(false);
+    expect(seen).toEqual([true, false, true, false]);
+  });
+
   it('resumes a suspended context on a gesture and replaces one that stays interrupted', async () => {
     const made: Array<{ state: string; resumes: number; closed: boolean; recover: boolean }> = [];
     class StuckCtx {

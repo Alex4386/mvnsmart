@@ -29,7 +29,32 @@ export class AudioPlayer {
     return ctx && this.gain ? { ctx, dest: this.gain } : null;
   });
 
-  constructor(private readonly onError: (text: string) => void) {}
+  /** The program has sent sound since it started (so a context that is not running means it goes unheard). */
+  private wanted = false;
+  private blocked = false;
+
+  /** `onBlocked` hears when sound the program plays cannot be heard until a gesture (and when that ends). */
+  constructor(
+    private readonly onError: (text: string) => void,
+    private readonly onBlocked: (blocked: boolean) => void = () => undefined,
+  ) {}
+
+  /** Sound is being played but the browser keeps the output suspended: a tap or key press is needed. */
+  get isBlocked(): boolean {
+    return this.blocked;
+  }
+
+  private update(): void {
+    const b = this.wanted && this.ctx !== null && this.ctx.state !== 'running';
+    if (b === this.blocked) return;
+    this.blocked = b;
+    this.onBlocked(b);
+  }
+
+  private demand(): void {
+    this.wanted = true;
+    this.update();
+  }
 
   /** A resume that did not bring the context back (iOS can leave one 'interrupted' for good): the next gesture replaces it. */
   private stale = false;
@@ -47,9 +72,11 @@ export class AudioPlayer {
     ctx.resume().then(
       () => {
         if (this.ctx === ctx && ctx.state !== 'running') this.stale = true;
+        this.update();
       },
       () => {
         if (this.ctx === ctx) this.stale = true;
+        this.update();
       },
     );
   }
@@ -77,6 +104,7 @@ export class AudioPlayer {
   private replaceContext(): void {
     for (const k of [...this.playing.keys()]) this.stopOne(k);
     this.waves.restartTiming();
+    if (this.ctx) this.ctx.onstatechange = null;
     void this.ctx?.close().catch(() => undefined);
     this.ctx = null;
     this.gain = null;
@@ -87,6 +115,7 @@ export class AudioPlayer {
     if (this.ctx) return this.ctx;
     if (typeof AudioContext === 'undefined') return null;
     this.ctx = new AudioContext();
+    this.ctx.onstatechange = () => this.update();
     this.gain = this.ctx.createGain();
     this.gain.gain.value = this.volume;
     this.gain.connect(this.ctx.destination);
@@ -94,7 +123,8 @@ export class AudioPlayer {
   }
 
   handleWave(msg: Extract<FromWorker, { type: 'wave' }>): void {
-    this.waves.handle(msg);
+    this.waves.handle(msg); // first: the first data creates the context the check looks at
+    if (msg.op === 'data') this.demand();
   }
 
   handle(msg: AudioMsg): void {
@@ -115,6 +145,7 @@ export class AudioPlayer {
   private async play(id: number, wav: ArrayBuffer, loop: boolean): Promise<void> {
     const ctx = this.context();
     if (!ctx || !this.gain) return;
+    this.demand();
     this.stopOne(id);
     const token = this.nextToken++;
     this.current.set(id, token);
@@ -162,6 +193,8 @@ export class AudioPlayer {
       this.waves.closeAll();
       for (const k of [...this.playing.keys()]) this.stopOne(k);
       this.current.clear();
+      this.wanted = false; // the program ended
+      this.update();
     } else {
       this.stopOne(id);
     }
