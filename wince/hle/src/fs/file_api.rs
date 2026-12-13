@@ -129,8 +129,9 @@ fn write_file(emu: &mut Emu, c: &mut ApiCall) -> ApiResult {
     }
 }
 
-/// New file pointer for SetFilePointer, or a Win32 error.
-pub fn seek_target(pos: u64, size: u64, dist: i64, method: u32) -> Result<u64, u32> {
+/// New file pointer for SetFilePointer, or a Win32 error. Without lpDistanceToMoveHigh (`has_high` false) the
+/// result must fit in 32 bits, else the call fails with ERROR_INVALID_PARAMETER and the pointer is unchanged.
+pub fn seek_target(pos: u64, size: u64, dist: i64, method: u32, has_high: bool) -> Result<u64, u32> {
     let base = match method {
         FILE_BEGIN => 0i128,
         FILE_CURRENT => pos as i128,
@@ -140,6 +141,9 @@ pub fn seek_target(pos: u64, size: u64, dist: i64, method: u32) -> Result<u64, u
     let new = base + dist as i128;
     if new < 0 {
         return Err(ERROR_NEGATIVE_SEEK);
+    }
+    if !has_high && new > u32::MAX as i128 {
+        return Err(ERROR_INVALID_PARAMETER);
     }
     Ok(new as u64)
 }
@@ -158,7 +162,7 @@ fn set_file_pointer(emu: &mut Emu, c: &mut ApiCall) -> ApiResult {
                 low as i32 as i64
             };
             let size = emu.fs.vfs.size(emu.plat.as_mut(), file);
-            match seek_target(pos, size, dist, method) {
+            match seek_target(pos, size, dist, method, high_ptr != 0) {
                 Ok(new) => {
                     set_pos(emu, h, new);
                     write_opt32(emu, high_ptr, (new >> 32) as u32);
@@ -200,7 +204,8 @@ fn set_end_of_file(emu: &mut Emu, c: &mut ApiCall) -> ApiResult {
             if emu.fs.vfs.truncate(emu.plat.as_mut(), file, pos) {
                 ApiResult::Ret(1)
             } else {
-                fail(emu, c, ERROR_ACCESS_DENIED, 0)
+                // Growing past the free space of the volume is the only way a truncate on a writable handle fails.
+                fail(emu, c, ERROR_DISK_FULL, 0)
             }
         }
         _ => fail(emu, c, ERROR_INVALID_HANDLE, 0),

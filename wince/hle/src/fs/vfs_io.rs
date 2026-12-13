@@ -42,6 +42,9 @@ impl Vfs {
         if comps.is_empty() {
             return Err(ERROR_ACCESS_DENIED);
         }
+        if !super::path::valid_names(comps) {
+            return Err(ERROR_INVALID_NAME);
+        }
         let truncating = matches!(disposition, CREATE_ALWAYS | TRUNCATE_EXISTING);
         let new_attrs = (attrs & SETTABLE_ATTRIBUTES) | FILE_ATTRIBUTE_ARCHIVE;
         match self.stat(plat, comps) {
@@ -137,12 +140,19 @@ impl Vfs {
             Some(OpenFile::Mem { node }) => {
                 let node = *node;
                 let now = ms_now(plat);
+                let old_len = self.mem.get(node).map_or(0, |n| n.data.len() as u64);
+                // The object store is bounded: growing a file past the free space writes nothing (disk full), and
+                // never reaches a usize overflow on wasm32.
+                let end = pos.saturating_add(data.len() as u64);
+                if end > old_len && end - old_len > self.mem_free() {
+                    return 0;
+                }
                 let Some(n) = self.mem.get_mut(node) else { return 0 };
-                let end = pos as usize + data.len();
+                let (start, end) = (pos as usize, end as usize);
                 if n.data.len() < end {
                     n.data.resize(end, 0);
                 }
-                n.data[pos as usize..end].copy_from_slice(data);
+                n.data[start..end].copy_from_slice(data);
                 n.mtime_ms = now;
                 n.attrs |= FILE_ATTRIBUTE_ARCHIVE;
                 data.len()
@@ -165,6 +175,10 @@ impl Vfs {
             Some(OpenFile::Mem { node }) => {
                 let node = *node;
                 let now = ms_now(plat);
+                let old_len = self.mem.get(node).map_or(0, |n| n.data.len() as u64);
+                if len > old_len && len - old_len > self.mem_free() {
+                    return false;
+                }
                 match self.mem.get_mut(node) {
                     Some(n) => {
                         n.data.resize(len as usize, 0);
@@ -190,6 +204,11 @@ impl Vfs {
             Some(OpenFile::Mem { node }) => self.mem.close_ref(node),
             None => {}
         }
+    }
+
+    /// Free bytes in the in-memory object store.
+    pub fn mem_free(&self) -> u64 {
+        OBJECT_STORE_SIZE.saturating_sub(self.mem.used_bytes())
     }
 
     pub fn is_open(&self, f: VfsFile) -> bool {

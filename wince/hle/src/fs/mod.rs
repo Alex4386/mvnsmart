@@ -21,6 +21,8 @@ mod vfs_ops;
 #[cfg(test)]
 mod tests_api;
 #[cfg(test)]
+mod tests_audit;
+#[cfg(test)]
 mod tests_registry;
 #[cfg(test)]
 mod tests_serial;
@@ -122,7 +124,12 @@ pub fn normalize(path: &str) -> String {
 }
 
 pub fn mount(emu: &mut Emu, ce_path: &str, host_mount: u32) -> bool {
-    emu.fs.vfs.add_mount(ce_path, host_mount)
+    if !emu.fs.vfs.add_mount(ce_path, host_mount) {
+        return false;
+    }
+    let now = emu.plat.wall_ms();
+    emu.fs.vfs.ensure_mount_parents(emu.plat.as_mut(), ce_path, now);
+    true
 }
 
 pub fn unmount(emu: &mut Emu, ce_path: &str) -> bool {

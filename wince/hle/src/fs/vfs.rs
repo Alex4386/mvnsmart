@@ -61,6 +61,23 @@ impl Vfs {
         true
     }
 
+    /// Creates the in-memory directories above a mount point ("\\A" for "\\A\\Card") so the mount is reachable by
+    /// listing and its parent resolves as a directory.
+    pub fn ensure_mount_parents(&mut self, plat: &mut dyn Platform, ce_path: &str, now_ms: f64) {
+        let comps = path::components(ce_path);
+        for i in 1..comps.len() {
+            let Loc::Mem(c) = self.resolve(plat, &comps[..i]) else { return };
+            if self.mem.lookup(&c).is_some() {
+                continue;
+            }
+            let Some(parent) = self.mem.lookup(&c[..i - 1]) else { return };
+            if !self.mem.get(parent).is_some_and(|n| n.is_dir) {
+                return;
+            }
+            self.mem.create(parent, &c[i - 1], true, now_ms);
+        }
+    }
+
     pub fn remove_mount(&mut self, ce_path: &str) -> bool {
         let comps = path::components(ce_path);
         let before = self.mounts.len();

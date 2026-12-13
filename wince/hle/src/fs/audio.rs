@@ -41,7 +41,7 @@ pub fn riff_len(header: &[u8]) -> Option<usize> {
     if header.len() < RIFF_HEADER || &header[..4] != b"RIFF" {
         return None;
     }
-    Some(u32_at(header, 4)? as usize + RIFF_HEADER)
+    (u32_at(header, 4)? as usize).checked_add(RIFF_HEADER)
 }
 
 /// Playback length of a PCM/ADPCM WAV image: data chunk size / nAvgBytesPerSec.
@@ -81,7 +81,7 @@ fn load_sound(emu: &mut Emu, psz: u32, hmod: u32, flags: u32) -> Option<Vec<u8>>
     }
     if flags & SND_MEMORY != 0 {
         let header = mem::read(emu, psz, RIFF_HEADER);
-        let len = riff_len(&header)?;
+        let len = riff_len(&header).filter(|&l| l <= MAX_SOUND_BYTES)?;
         return Some(mem::read(emu, psz, len));
     }
     let name = mem::wstr(emu, psz, None);

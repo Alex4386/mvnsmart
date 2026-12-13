@@ -93,6 +93,11 @@ fn glob(p: &[char], n: &[char]) -> bool {
     pi == p.len()
 }
 
+/// True if every component is a legal file name: no wildcards, no `<>|":`, no control characters.
+pub fn valid_names(comps: &[String]) -> bool {
+    comps.iter().all(|c| !c.chars().any(|ch| (ch as u32) < 0x20 || super::constants::INVALID_NAME_CHARS.contains(&ch)))
+}
+
 pub fn has_wildcards(s: &str) -> bool {
     s.contains(['*', '?'])
 }

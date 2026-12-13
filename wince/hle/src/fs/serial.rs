@@ -5,9 +5,6 @@ use super::constants::*;
 use crate::kernel::ThreadId;
 use std::collections::{HashMap, VecDeque};
 
-/// ClearCommError flags (winbase.h).
-pub const CE_RXOVER: u32 = 0x0001;
-
 #[derive(Default)]
 pub struct GpsRing {
     buf: VecDeque<u8>,
@@ -41,6 +38,12 @@ impl GpsRing {
         *cursor = start + n as u64;
         (out, overrun)
     }
+    /// True if the unread bytes at `cursor` contain `byte` (without consuming them).
+    pub fn contains(&self, cursor: u64, byte: u8) -> bool {
+        let start = cursor.max(self.base).min(self.end());
+        let off = (start - self.base) as usize;
+        self.buf.range(off..).any(|&b| b == byte)
+    }
 }
 
 pub struct SerialPort {
@@ -64,11 +67,11 @@ pub fn default_dcb() -> [u8; DCB_SIZE] {
     d[0..4].copy_from_slice(&(DCB_SIZE as u32).to_le_bytes());
     d[4..8].copy_from_slice(&CBR_4800.to_le_bytes());
     d[8..12].copy_from_slice(&DCB_FBINARY.to_le_bytes());
-    d[18] = 8; // ByteSize
-    d[19] = NOPARITY;
-    d[20] = ONESTOPBIT;
-    d[21] = 0x11; // XonChar (DC1)
-    d[22] = 0x13; // XoffChar (DC3)
+    d[DCB_OFF_BYTESIZE] = DEFAULT_BYTESIZE;
+    d[DCB_OFF_PARITY] = NOPARITY;
+    d[DCB_OFF_STOPBITS] = ONESTOPBIT;
+    d[DCB_OFF_XONCHAR] = ASCII_XON;
+    d[DCB_OFF_XOFFCHAR] = ASCII_XOFF;
     d
 }
 
@@ -111,6 +114,20 @@ impl Serial {
     pub fn available(&self, id: u32) -> Option<u64> {
         let p = self.ports.get(&id)?;
         Some(if p.gps { self.ring.available(p.cursor) } else { 0 })
+    }
+
+    /// The monitored receive events pending on a port: EV_RXCHAR when unread data is buffered, EV_RXFLAG when it
+    /// contains the DCB's EvtChar. Returns 0 for a closed port.
+    pub fn pending_events(&self, id: u32) -> u32 {
+        let Some(p) = self.ports.get(&id) else { return 0 };
+        if !p.gps || self.ring.available(p.cursor) == 0 {
+            return 0;
+        }
+        let mut ev = p.mask & EV_RXCHAR;
+        if p.mask & EV_RXFLAG != 0 && self.ring.contains(p.cursor, p.dcb[DCB_OFF_EVTCHAR]) {
+            ev |= EV_RXFLAG;
+        }
+        ev
     }
 
     pub fn read(&mut self, id: u32, max: usize) -> Vec<u8> {

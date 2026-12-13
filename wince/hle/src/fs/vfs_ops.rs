@@ -1,7 +1,7 @@
 //! Namespace operations: directories, delete, rename/move, copy, attributes. Errors are Win32 error codes.
 
 use super::constants::*;
-use super::path::eq_ci;
+use super::path::{self, eq_ci};
 use super::vfs::{key_of, ms_now, Loc, Vfs};
 use crate::platform::Platform;
 
@@ -10,6 +10,9 @@ const COPY_CHUNK: usize = 64 * 1024;
 
 impl Vfs {
     pub fn mkdir(&mut self, plat: &mut dyn Platform, comps: &[String]) -> Result<(), u32> {
+        if !path::valid_names(comps) {
+            return Err(ERROR_INVALID_NAME);
+        }
         if comps.is_empty() || self.stat(plat, comps).is_some() {
             return Err(ERROR_ALREADY_EXISTS);
         }
@@ -82,6 +85,9 @@ impl Vfs {
         let Some(st) = self.stat(plat, from) else { return Err(self.missing_error(plat, from)) };
         if from.is_empty() || to.is_empty() || self.is_mount_point(from) || self.is_mount_point(to) {
             return Err(ERROR_ACCESS_DENIED);
+        }
+        if !path::valid_names(to) {
+            return Err(ERROR_INVALID_NAME);
         }
         let same_name = from.len() == to.len() && from.iter().zip(to).all(|(a, b)| eq_ci(a, b));
         if !same_name && self.stat(plat, to).is_some() {

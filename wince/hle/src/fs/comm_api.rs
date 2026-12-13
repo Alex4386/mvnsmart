@@ -216,8 +216,8 @@ fn get_comm_modem_status(emu: &mut Emu, c: &mut ApiCall) -> ApiResult {
     ApiResult::Ret(1)
 }
 
-/// WaitCommEvent(hFile, lpEvtMask, lpOverlapped): blocks until a monitored event (EV_RXCHAR: data buffered)
-/// or until SetCommMask changes the mask (then *lpEvtMask = 0).
+/// WaitCommEvent(hFile, lpEvtMask, lpOverlapped): blocks until a monitored event (EV_RXCHAR: data buffered;
+/// EV_RXFLAG: the buffered data holds the DCB EvtChar) or until SetCommMask changes the mask (then *lpEvtMask = 0).
 fn wait_comm_event(emu: &mut Emu, c: &mut ApiCall) -> ApiResult {
     let pmask = c.arg(emu, 1);
     let Some(p) = port_arg(emu, c) else {
@@ -241,17 +241,16 @@ fn wait_comm_event(emu: &mut Emu, c: &mut ApiCall) -> ApiResult {
         emu.fs.serial.pending_waits.remove(&c.tid);
         return fail(emu, c, ERROR_INVALID_PARAMETER, 0);
     }
-    if mask & EV_RXCHAR != 0 && emu.fs.serial.available(p).unwrap_or(0) > 0 {
+    let events = emu.fs.serial.pending_events(p);
+    if events != 0 {
         emu.fs.serial.pending_waits.remove(&c.tid);
-        write_opt32(emu, pmask, EV_RXCHAR);
+        write_opt32(emu, pmask, events);
         return ApiResult::Ret(1);
     }
     ApiResult::Block(WaitSpec {
         until: Some(Box::new(move |e: &Emu| match e.fs.serial.ports.get(&p) {
             None => true,
-            Some(port) => {
-                port.mask_gen != captured || (port.mask & EV_RXCHAR != 0 && e.fs.serial.available(p).unwrap_or(0) > 0)
-            }
+            Some(port) => port.mask_gen != captured || e.fs.serial.pending_events(p) != 0,
         })),
         timeout_ms: None,
     })

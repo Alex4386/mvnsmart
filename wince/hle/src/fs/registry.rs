@@ -3,7 +3,7 @@
 
 use super::constants::*;
 use super::path::eq_ci;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct RegValue {
@@ -57,6 +57,9 @@ pub const ROOT_NAMES: [(&str, &str); 4] = [
 pub struct Registry {
     pub roots: [RegKey; 4],
     handles: HashMap<u32, KeyRef>,
+    /// Open handles whose key was deleted. They stay invalid (ERROR_KEY_DELETED) even if a key with the same path
+    /// is created again, as on Windows, until RegCloseKey.
+    dead: HashSet<u32>,
     next_handle: u32,
     /// Changed since the last persist.
     pub dirty: bool,
@@ -68,6 +71,7 @@ impl Default for Registry {
         Registry {
             roots: ROOT_NAMES.map(|(n, _)| RegKey::named(n)),
             handles: HashMap::new(),
+            dead: HashSet::new(),
             next_handle: REG_HANDLE_BASE,
             dirty: false,
             last_flush_ms: f64::NEG_INFINITY,
@@ -106,7 +110,7 @@ impl Registry {
     /// The live key behind a handle (ERROR_KEY_DELETED if it was deleted while open).
     fn base(&self, hkey: u32) -> Result<KeyRef, u32> {
         let r = self.resolve_handle(hkey)?;
-        if self.key(&r).is_none() {
+        if self.dead.contains(&hkey) || self.key(&r).is_none() {
             return Err(ERROR_KEY_DELETED);
         }
         Ok(r)
@@ -119,6 +123,7 @@ impl Registry {
             self.next_handle = REG_HANDLE_BASE;
         }
         self.handles.insert(h, r);
+        self.dead.remove(&h);
         h
     }
 
@@ -155,6 +160,7 @@ impl Registry {
         if (HKEY_CLASSES_ROOT..=HKEY_USERS).contains(&hkey) {
             return Ok(());
         }
+        self.dead.remove(&hkey);
         self.handles.remove(&hkey).map(|_| ()).ok_or(ERROR_INVALID_HANDLE)
     }
 
@@ -184,6 +190,15 @@ impl Registry {
         let Some(last) = r.path.pop() else { return Err(ERROR_ACCESS_DENIED) };
         let parent = self.key_mut(&r).ok_or(ERROR_FILE_NOT_FOUND)?;
         parent.subkeys.remove(&last.to_lowercase()).ok_or(ERROR_FILE_NOT_FOUND)?;
+        r.path.push(last);
+        // Every open handle on the deleted key or below it is now stale.
+        let doomed: Vec<u32> = self
+            .handles
+            .iter()
+            .filter(|(_, k)| k.root == r.root && super::path::has_prefix(&k.path, &r.path))
+            .map(|(&h, _)| h)
+            .collect();
+        self.dead.extend(doomed);
         self.dirty = true;
         Ok(())
     }

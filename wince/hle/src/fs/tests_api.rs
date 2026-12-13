@@ -62,13 +62,26 @@ fn filetimes() {
 
 #[test]
 fn seeking() {
-    assert_eq!(seek_target(10, 100, 5, FILE_BEGIN), Ok(5));
-    assert_eq!(seek_target(10, 100, -5, FILE_CURRENT), Ok(5));
-    assert_eq!(seek_target(10, 100, -1, FILE_END), Ok(99));
-    assert_eq!(seek_target(10, 100, 50, FILE_END), Ok(150));
-    assert_eq!(seek_target(10, 100, -11, FILE_CURRENT), Err(ERROR_NEGATIVE_SEEK));
-    assert_eq!(seek_target(0, 0, 0, 3), Err(ERROR_INVALID_PARAMETER));
-    assert_eq!(seek_target(0, 0, 0x1_0000_0000, FILE_BEGIN), Ok(0x1_0000_0000));
+    assert_eq!(seek_target(10, 100, 5, FILE_BEGIN, false), Ok(5));
+    assert_eq!(seek_target(10, 100, -5, FILE_CURRENT, false), Ok(5));
+    assert_eq!(seek_target(10, 100, -1, FILE_END, false), Ok(99));
+    assert_eq!(seek_target(10, 100, 50, FILE_END, false), Ok(150));
+    assert_eq!(seek_target(10, 100, -11, FILE_CURRENT, false), Err(ERROR_NEGATIVE_SEEK));
+    assert_eq!(seek_target(0, 0, 0, 3, false), Err(ERROR_INVALID_PARAMETER));
+    assert_eq!(seek_target(0, 0, 0x1_0000_0000, FILE_BEGIN, true), Ok(0x1_0000_0000));
+}
+
+#[test]
+fn seeking_without_high_part_must_fit_32_bits() {
+    // 0xFFFFFFFF itself is a valid position (the caller tells it apart from failure through GetLastError).
+    assert_eq!(seek_target(0, 0, 0xFFFF_FFFF, FILE_BEGIN, false), Ok(0xFFFF_FFFF));
+    // FILE_CURRENT from 0xFFFFFFF0 + 0x20 crosses 4 GiB: only legal with lpDistanceToMoveHigh.
+    assert_eq!(seek_target(0xFFFF_FFF0, 0, 0x20, FILE_CURRENT, false), Err(ERROR_INVALID_PARAMETER));
+    assert_eq!(seek_target(0xFFFF_FFF0, 0, 0x20, FILE_CURRENT, true), Ok(0x1_0000_0010));
+    // FILE_END of a > 4 GiB file without a high part.
+    assert_eq!(seek_target(0, 0x1_2000_0000, -1, FILE_END, false), Err(ERROR_INVALID_PARAMETER));
+    // Big negative 64-bit distance from the end.
+    assert_eq!(seek_target(0, 0x1_0000_0000, -0x1_0000_0000, FILE_END, true), Ok(0));
 }
 
 fn wav(data_len: u32, byte_rate: u32) -> Vec<u8> {

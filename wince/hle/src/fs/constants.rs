@@ -73,6 +73,8 @@ pub const VOLUME_SERIAL: u32 = 0x4345_3530;
 
 // ── Object store sizes reported by GetStoreInformation / GetDiskFreeSpaceExW ──
 pub const OBJECT_STORE_SIZE: u64 = 32 * 1024 * 1024;
+/// Characters FAT and the CE object store reject in a file name (besides control characters).
+pub const INVALID_NAME_CHARS: &[char] = &['*', '?', '<', '>', '|', '"', ':'];
 /// The host does not report free space on mounts; this is what we claim.
 pub const HOST_VOLUME_TOTAL: u64 = 8 * 1024 * 1024 * 1024;
 pub const HOST_VOLUME_FREE: u64 = 4 * 1024 * 1024 * 1024;
@@ -108,6 +110,20 @@ pub const MAX_KEY_NAME: usize = 255;
 pub const EV_RXCHAR: u32 = 0x0001;
 pub const EV_RXFLAG: u32 = 0x0002;
 pub const EV_TXEMPTY: u32 = 0x0004;
+/// ClearCommError: input buffer overflow (winbase.h CE_RXOVER).
+pub const CE_RXOVER: u32 = 0x0001;
+/// DCB byte offsets (CE DCB: DCBlength, BaudRate, bitfield DWORD, wReserved, XonLim, XoffLim, ByteSize, Parity,
+/// StopBits, XonChar, XoffChar, ErrorChar, EofChar, EvtChar, wReserved1).
+pub const DCB_OFF_BYTESIZE: usize = 18;
+pub const DCB_OFF_PARITY: usize = 19;
+pub const DCB_OFF_STOPBITS: usize = 20;
+pub const DCB_OFF_XONCHAR: usize = 21;
+pub const DCB_OFF_XOFFCHAR: usize = 22;
+pub const DCB_OFF_EVTCHAR: usize = 25;
+/// ASCII DC1/DC3, the default XON/XOFF characters.
+pub const ASCII_XON: u8 = 0x11;
+pub const ASCII_XOFF: u8 = 0x13;
+pub const DEFAULT_BYTESIZE: u8 = 8;
 pub const PURGE_TXABORT: u32 = 0x0001;
 pub const PURGE_RXABORT: u32 = 0x0002;
 pub const PURGE_TXCLEAR: u32 = 0x0004;
@@ -140,6 +156,8 @@ pub const SND_RESOURCE_BIT: u32 = 0x0004_0000;
 pub const MMSYSERR_NOERROR: u32 = 0;
 pub const MMSYSERR_INVALPARAM: u32 = 11;
 pub const WAVE_VOLUME_MAX: u32 = 0xFFFF_FFFF;
+/// Largest SND_MEMORY image we accept from a RIFF header (guards against garbage sizes).
+pub const MAX_SOUND_BYTES: usize = 64 * 1024 * 1024;
 
 // ── winsock.h ──
 pub const WSADESCRIPTION_LEN: usize = 256;
