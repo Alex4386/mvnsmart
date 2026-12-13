@@ -8,6 +8,8 @@ wince-run: headless Windows CE 5.0 (ARM) runner
 
 USAGE:
   wince-run [OPTIONS] --run <CE-EXE-PATH>
+  wince-run [OPTIONS] --profile <FILE>        (mounts and autorun from the profile)
+  wince-run                                   (uses ./wince-profile.json)
 
 OPTIONS:
   --mount CEPATH=HOSTDIR   Mount a host directory at a CE path (repeatable), e.g.
@@ -22,9 +24,11 @@ OPTIONS:
   --gps-nmea FILE          Feed NMEA sentences from FILE, one epoch per second
   --tap X,Y@SECONDS        Tap the screen at (X,Y) SECONDS after start (repeatable)
   --screen WxH             Screen size (default: the profile's, else 320x240)
-  --profile FILE           Device profile: EmulatorConfig JSON (screenWidth/screenHeight, registrySeed,
-                           gpsPorts). Without it, the first mounted folder that has wince-profile.json
-                           at its root supplies the profile.
+  --profile FILE           Device profile JSON: screenWidth/screenHeight, registrySeed, gpsPorts,
+                           mounts [{cePath, hostDir}] and autorun {exe, args}. hostDir is relative to
+                           the profile; a mount without one is asked for on the terminal. Without
+                           --profile: wince-profile.json at the root of a --mount folder, else in the
+                           current directory when nothing is mounted. --mount/--run/--args override it.
   --frames DIR             Write PNG frames to DIR (the last frame on exit as last.png)
   --frame-every N          Also write every Nth presented frame (default 0 = only on exit)
   --font PATH              TrueType font for text (default C:\\Windows\\Fonts\\malgun.ttf if present,
@@ -178,9 +182,6 @@ pub fn parse(args: &[String]) -> Result<Options, String> {
         }
     }
     o.taps.sort_by(|a, b| a.at_s.total_cmp(&b.at_s));
-    if !o.help && o.run.is_none() && o.list.is_empty() {
-        return Err("nothing to do: give --run EXE or --list CEPATH (try --help)".into());
-    }
     Ok(o)
 }
 
@@ -209,7 +210,7 @@ mod tests {
 
     #[test]
     fn errors() {
-        assert!(p(&[]).is_err());
+        assert!(p(&[]).is_ok(), "the profile may supply what to run");
         assert!(p(&["--help"]).unwrap().help);
         assert!(p(&["--run"]).is_err());
         assert!(p(&["--run", "x", "--bogus"]).is_err());

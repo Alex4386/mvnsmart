@@ -77,8 +77,36 @@ fn run(o: cli::Options) -> i32 {
     let mut plat = platform::NativePlatform::new(start, tz, store, fonts, o.frames.clone(), o.frame_every, o.log_level);
     let shared = plat.shared.clone();
 
+    let loaded = match profile::find(o.profile.as_deref(), &o.mounts) {
+        Ok(l) => l,
+        Err(e) => {
+            eprintln!("wince-run: {e}");
+            return 2;
+        }
+    };
+    if let Some(l) = &loaded {
+        let name = l.profile.name.as_deref().unwrap_or("unnamed");
+        eprintln!("[info] runner: device profile \"{name}\" from {}", l.path.display());
+    }
+    let wanted = match profile::resolve_mounts(loaded.as_ref(), &o.mounts, profile::ask_on_terminal) {
+        Ok(m) => m,
+        Err(e) => {
+            eprintln!("wince-run: {e}");
+            return 2;
+        }
+    };
+    let (exe, args) = match (&o.run, loaded.as_ref().and_then(|l| l.profile.autorun.as_ref())) {
+        (Some(r), _) => (Some(r.clone()), o.args.clone()),
+        (None, Some(a)) => (Some(a.exe.clone()), if o.args.is_empty() { a.args.clone() } else { o.args.clone() }),
+        (None, None) => (None, o.args.clone()),
+    };
+    if exe.is_none() && o.list.is_empty() {
+        eprintln!("wince-run: nothing to do: give --run EXE, --list CEPATH or a profile with autorun (try --help)");
+        return 2;
+    }
+
     let mut mounts = Vec::new();
-    for (ce, dir) in &o.mounts {
+    for (ce, dir) in &wanted {
         if !dir.is_dir() {
             eprintln!("wince-run: --mount {ce}: {} is not a directory", dir.display());
             return 2;
@@ -99,17 +127,7 @@ fn run(o: cli::Options) -> i32 {
         None => None,
     };
 
-    let mut cfg = match profile::load(o.profile.as_deref(), &o.mounts) {
-        Ok(Some((path, cfg))) => {
-            eprintln!("[info] runner: device profile {}", path.display());
-            cfg
-        }
-        Ok(None) => Config::default(),
-        Err(e) => {
-            eprintln!("wince-run: {e}");
-            return 2;
-        }
-    };
+    let mut cfg = loaded.map_or_else(Config::default, |l| l.profile.config);
     if let Some((w, h)) = o.screen {
         (cfg.screen_width, cfg.screen_height) = (w, h);
     }
@@ -124,8 +142,9 @@ fn run(o: cli::Options) -> i32 {
     for p in &o.list {
         report::print_listing(&mut emu, p);
     }
-    let Some(exe) = &o.run else { return 0 };
-    if let Err(e) = emu.run_exe(exe, &o.args) {
+    let Some(exe) = &exe else { return 0 };
+    eprintln!("[info] runner: run {exe}{}{args}", if args.is_empty() { "" } else { " " });
+    if let Err(e) = emu.run_exe(exe, &args) {
         eprintln!("wince-run: cannot start {exe}: {e}");
         return 1;
     }

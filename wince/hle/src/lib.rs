@@ -4,6 +4,7 @@
 pub mod api;
 pub mod config_json;
 pub mod crt;
+pub mod device_profile;
 pub mod emu;
 pub mod fs;
 pub mod gwes;
