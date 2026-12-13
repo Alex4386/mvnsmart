@@ -9,28 +9,28 @@ use crate::emu::Emu;
 use wince_core::abi::{PAGE_MASK, PAGE_SIZE, PTE_FRAME_MASK, PTE_PRESENT};
 
 fn core_pte(emu: &Emu, addr: u32) -> u32 {
-    emu.core.mem.pte(addr)
+    emu.core.pte(addr)
 }
 fn core_set_pte(emu: &mut Emu, addr: u32, v: u32) {
-    emu.core.mem.set_pte(addr, v);
+    emu.core.set_pte(addr, v);
 }
 fn core_alloc_frame(emu: &mut Emu) -> u32 {
-    emu.core.mem.alloc_frame()
+    emu.core.alloc_frame()
 }
 fn core_free_frame(emu: &mut Emu, off: u32) {
-    emu.core.mem.free_frame(off);
+    emu.core.free_frame(off);
 }
 /// Forgets cached translations after PTE changes.
 fn core_invalidate(emu: &mut Emu) {
-    emu.core.mem.flush();
+    emu.core.invalidate(0, u32::MAX);
 }
 /// Host bytes of a frame.
 fn core_frame(emu: &mut Emu, frame: u32) -> &mut [u8] {
-    emu.core.mem.frame_slice(frame)
+    emu.core.host_slice(frame, PAGE_SIZE as usize)
 }
 /// Read-only host pointer to a frame (valid for PAGE_SIZE bytes).
 fn core_frame_ptr(emu: &Emu, frame: u32) -> *const u8 {
-    emu.core.mem.host(frame)
+    emu.core.host_ptr(frame)
 }
 
 /// True if no page of [addr, addr+size) has a PTE.

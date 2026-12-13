@@ -1,24 +1,23 @@
-//! The only place that touches wince-core internals. The live thread's registers live in the core's shared state
-//! block (ST_R0..ST_CPSR), which `Core::run` loads at entry and saves at exit, so reading and writing them there is
-//! valid between runs. Frame and page-table helpers go through `Core::mem`.
+//! The only place in the kernel that talks to wince-core. Everything goes through the public `Core` API; registers
+//! are valid to read/write between runs.
 
 use crate::emu::Emu;
 use wince_core::abi::*;
 
 pub fn reg(emu: &Emu, i: usize) -> u32 {
-    emu.core.mem.state_get(ST_R0 + i)
+    emu.core.reg(i)
 }
 
 pub fn set_reg(emu: &mut Emu, i: usize, v: u32) {
-    emu.core.mem.state_set(ST_R0 + i, v);
+    emu.core.set_reg(i, v);
 }
 
 pub fn cpsr(emu: &Emu) -> u32 {
-    emu.core.mem.state_get(ST_CPSR)
+    emu.core.cpsr()
 }
 
 pub fn set_cpsr(emu: &mut Emu, v: u32) {
-    emu.core.mem.state_set(ST_CPSR, v);
+    emu.core.set_cpsr(v);
 }
 
 /// All 16 registers plus CPSR.
@@ -32,10 +31,11 @@ pub fn regs17(emu: &Emu) -> [u32; 17] {
 }
 
 pub fn set_regs17(emu: &mut Emu, r: &[u32; 17]) {
+    // CPSR first so the T bit is in place before PC is written.
+    set_cpsr(emu, r[16]);
     for (i, v) in r.iter().enumerate().take(16) {
         set_reg(emu, i, *v);
     }
-    set_cpsr(emu, r[16]);
 }
 
 /// Sets PC with interworking (bit 0 = Thumb).
@@ -55,46 +55,45 @@ pub fn run(emu: &mut Emu, n: u32) -> u32 {
 }
 
 pub fn exit_args(emu: &Emu) -> (u32, u32) {
-    (emu.core.mem.state_get(ST_EXIT_ARG0), emu.core.mem.state_get(ST_EXIT_ARG1))
+    emu.core.exit_args()
 }
 
 pub fn insn_count(emu: &Emu) -> u64 {
-    (emu.core.mem.state_get(ST_INSN_HI) as u64) << 32 | emu.core.mem.state_get(ST_INSN_LO) as u64
+    emu.core.insn_count()
 }
 
 pub fn pte(emu: &Emu, addr: u32) -> u32 {
-    emu.core.mem.pte(addr)
+    emu.core.pte(addr)
 }
 
 pub fn set_pte(emu: &mut Emu, addr: u32, v: u32) {
-    emu.core.mem.set_pte(addr, v);
+    emu.core.set_pte(addr, v);
 }
 
 /// One zeroed frame (host offset), 0 if out of memory.
 pub fn alloc_frame(emu: &mut Emu) -> u32 {
-    emu.core.mem.alloc_frame()
+    emu.core.alloc_frame()
 }
 
 /// `n` contiguous zeroed frames, 0 if out of memory.
 pub fn alloc_frames(emu: &mut Emu, n: u32) -> u32 {
-    emu.core.mem.alloc_frames(n)
+    emu.core.alloc_frames(n)
 }
 
 pub fn free_frame(emu: &mut Emu, off: u32) {
-    emu.core.mem.free_frame(off);
+    emu.core.free_frame(off);
 }
 
 pub fn frames_in_use(emu: &Emu) -> u32 {
-    emu.core.mem.frames_in_use()
+    emu.core.frames_in_use()
 }
 
 /// Host pointer of a host offset (frame base + offset).
 pub fn host_ptr(emu: &Emu, off: u32) -> *mut u8 {
-    emu.core.mem.host(off)
+    emu.core.host_ptr(off)
 }
 
 /// Mutable view of `len` bytes at host offset `off`. The caller guarantees the range is owned frames.
 pub fn host_bytes(emu: &mut Emu, off: u32, len: usize) -> &mut [u8] {
-    // SAFETY: frames are inside the core's arena and never move; the borrow is tied to `emu`.
-    unsafe { core::slice::from_raw_parts_mut(emu.core.mem.host(off), len) }
+    emu.core.host_slice(off, len)
 }

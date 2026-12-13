@@ -30,11 +30,6 @@ pub const TZI_DAYLIGHT_BIAS_OFFSET: usize = 168;
 /// wingdi.h FW_SEMIBOLD: weights at or above it are drawn bold.
 pub const FW_SEMIBOLD: i32 = 600;
 
-/// wince_core::abi::ST_INSN_LO / ST_INSN_HI: the retired-instruction counter in the core's state block
-/// (the runner does not depend on wince-core directly).
-pub const ST_INSN_LO: usize = 20;
-pub const ST_INSN_HI: usize = 21;
-
 /// Guest time slice per Emu::step call.
 pub const STEP_BUDGET_MS: f64 = 16.0;
 /// Longest sleep while every thread is idle (keeps taps, GPS and the wall budget responsive).

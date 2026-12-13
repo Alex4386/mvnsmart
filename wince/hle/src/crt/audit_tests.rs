@@ -245,7 +245,7 @@ fn rt_div_register_conventions() {
     // 64-bit: dividend in R0:R1, divisor in R2:R3 (FILETIME delta / 10^7); remainder left in R2:R3.
     let n: u64 = 864_000_000_123;
     assert_eq!(api(&mut emu, "__rt_udiv64by64", [n as u32, (n >> 32) as u32, 10_000_000, 0]), (86_400, 0));
-    assert_eq!(emu.core.mem.state_get(wince_core::abi::ST_R0 + 2), 123);
+    assert_eq!(emu.core.reg(2), 123);
     let m = (-10i64) as u64;
     assert_eq!(api(&mut emu, "__rt_sdiv64by64", [m as u32, (m >> 32) as u32, 3, 0]), ((-3i64) as u32, u32::MAX));
     assert_eq!(api(&mut emu, "__rt_srem64by64", [m as u32, (m >> 32) as u32, 3, 0]), ((-1i64) as u32, u32::MAX));

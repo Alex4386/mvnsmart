@@ -4,7 +4,7 @@ use super::constants::MAX_GUEST_STR;
 use crate::api::{ApiFn, ApiTable};
 use crate::emu::Emu;
 use crate::mem;
-use wince_core::abi::{CPSR_T, ST_CPSR, ST_R0};
+
 
 pub const DLL: &str = "coredll.dll";
 
@@ -86,24 +86,16 @@ pub fn write_units(emu: &mut Emu, addr: u32, units: &[u16]) {
 }
 
 // ── CPU registers ──
-// The core keeps the canonical register file in its shared state block (loaded by `run`); `Core::r` mirrors it
-// between runs. We read the state block and write both so the change survives whichever copy the kernel resumes from.
 
 pub fn reg(emu: &Emu, i: usize) -> u32 {
-    emu.core.mem.state_get(ST_R0 + i)
+    emu.core.reg(i)
 }
 
 pub fn set_reg(emu: &mut Emu, i: usize, v: u32) {
-    emu.core.r[i] = v;
-    emu.core.mem.state_set(ST_R0 + i, v);
+    emu.core.set_reg(i, v);
 }
 
 /// Jumps to `target` on return from the HLE call: bit 0 selects Thumb (BX semantics).
 pub fn branch_exchange(emu: &mut Emu, target: u32) {
-    let thumb = target & 1 != 0;
-    let cpsr = emu.core.mem.state_get(ST_CPSR);
-    let cpsr = if thumb { cpsr | CPSR_T } else { cpsr & !CPSR_T };
-    emu.core.mem.state_set(ST_CPSR, cpsr);
-    emu.core.set_cpsr(cpsr);
-    set_reg(emu, 15, target & !1);
+    emu.core.branch_to(target);
 }

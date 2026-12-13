@@ -22,8 +22,7 @@ use wince_hle::{Config, Emu, InputEvent, PointerAction, StepResult};
 
 /// Retired guest instructions so far.
 fn insn_count(emu: &Emu) -> u64 {
-    let m = &emu.core.mem;
-    ((m.state_get(ST_INSN_HI) as u64) << 32) | m.state_get(ST_INSN_LO) as u64
+    emu.core.insn_count()
 }
 
 fn storage_path(o: &cli::Options) -> PathBuf {

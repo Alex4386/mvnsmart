@@ -24,7 +24,7 @@ fn emu_with_dll() -> (Emu, Rc<RefCell<FakeLog>>, u32) {
 }
 
 fn flags(emu: &Emu, addr: u32) -> u32 {
-    emu.core.mem.pte(addr) & 0xFFF
+    emu.core.pte(addr) & 0xFFF
 }
 
 #[test]
