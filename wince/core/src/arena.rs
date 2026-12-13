@@ -84,6 +84,8 @@ impl Arena {
     /// Adds a chunk of at least `frames` frames and makes it the bump region. The unused rest of the previous bump
     /// region goes to the free list.
     fn new_chunk(&mut self, frames: u64) -> bool {
+        // The first chunk starts at offset 0, which is never handed out: make room for it.
+        let frames = frames + (self.next_slot == 0) as u64;
         let bytes = (frames * PAGE_SIZE as u64).div_ceil(SLOT_BYTES).max(1) * SLOT_BYTES;
         let slots = bytes / SLOT_BYTES;
         if self.next_slot as u64 + slots > SLOT_COUNT as u64 || bytes > isize::MAX as u64 {
@@ -149,14 +151,22 @@ impl Arena {
     }
 
     /// `count` zeroed frames that are contiguous in host memory, or 0. Each frame can later be freed on its own.
+    /// A run of freed frames inside one chunk is reused before fresh memory is taken, so create/destroy cycles of
+    /// contiguous blocks do not grow the arena.
     pub fn alloc_frames(&mut self, count: u32) -> u32 {
         if count == 0 {
             return 0;
+        }
+        if count > 1
+            && let Some(off) = self.take_free_run(count)
+        {
+            return off;
         }
         let bytes = count as u64 * PAGE_SIZE as u64;
         if self.bump + bytes > self.bump_end && !self.new_chunk(count as u64) {
             return 0;
         }
+        debug_assert!(self.bump + bytes <= self.bump_end);
         let off = self.bump as u32;
         self.bump += bytes;
         for i in 0..count {
@@ -164,6 +174,40 @@ impl Arena {
         }
         self.in_use += count;
         off
+    }
+
+    /// Takes `count` free frames with consecutive offsets inside one chunk (hence contiguous on the host), zeroed.
+    fn take_free_run(&mut self, count: u32) -> Option<u32> {
+        let n = count as usize;
+        if self.free.len() < n {
+            return None;
+        }
+        self.free.sort_unstable();
+        let mut start = 0;
+        for i in 0..self.free.len() {
+            if i > start {
+                let (prev, cur) = (self.free[i - 1], self.free[i]);
+                let adjacent = prev as u64 + PAGE_SIZE as u64 == cur as u64
+                    && self.slot_chunk[(prev >> SLOT_SHIFT) as usize] == self.slot_chunk[(cur >> SLOT_SHIFT) as usize];
+                if !adjacent {
+                    start = i;
+                }
+            }
+            if i + 1 - start == n {
+                let off = self.free[start];
+                self.free.drain(start..=i);
+                if let Some(p) = self.host(off) {
+                    // SAFETY: the n frames are consecutive inside one chunk, which is contiguous across its slots.
+                    unsafe { core::ptr::write_bytes(p, 0, n * PAGE_SIZE as usize) };
+                }
+                for k in 0..count {
+                    self.mark(off + k * PAGE_SIZE, true);
+                }
+                self.in_use += count;
+                return Some(off);
+            }
+        }
+        None
     }
 
     /// Returns a frame to the allocator. Offsets that are not allocated frames are ignored.
