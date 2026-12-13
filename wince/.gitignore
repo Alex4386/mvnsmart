@@ -1,2 +1,4 @@
 dist/
-public/wince_core.wasm
+target/
+public/wince.wasm
+out/

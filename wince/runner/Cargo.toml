@@ -1,0 +1,15 @@
+[package]
+name = "wince-runner"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+# Headless native runner: runs a CE exe with std::fs, a fontdue rasteriser and PNG frame dumps.
+[[bin]]
+name = "wince-run"
+path = "src/main.rs"
+
+[dependencies]
+wince-hle = { path = "../hle" }
+fontdue = "0.9"
+png = "0.17"

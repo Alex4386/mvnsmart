@@ -1,40 +1,68 @@
-# wince: Windows CE userland emulator for the browser
+# wince: Windows CE userland emulator (Rust core + Rust HLE, browser and native)
 
 ## Goal
 
-Run unmodified Windows CE 5.0 ARM applications in a browser tab. The minimum target is
-`examples/app`, a navigation app for the target device. That device has a Samsung S3C2440A
-(ARM920T, ARMv4T), a 480x272 screen and a GPS on a COM port.
+Run unmodified Windows CE 5.0 ARM applications in a browser tab, and natively through a C API.
 
-What the target needs (from `docs/api-ownership.md` and `tools/app-imports.txt`):
-- Every PE image is machine type THUMB (0x1C2). The code mixes ARM and Thumb, so the CPU must implement ARMv4T in both states.
+The minimum target is `examples/app`, a Korean navigation app for the target device. That
+device has an ARM920T (ARMv4T) CPU, a 480x272 screen and a GPS on a COM port.
+
+What the target needs (see `docs/api-ownership.md` and `tools/app-imports.txt`):
+- Every PE image is machine type THUMB (0x1C2), and the code mixes ARM and Thumb.
 - `App.exe` has no relocations and must load at 0x00010000. Every DLL is relocatable and prefers base 0x00100000.
-- MFC (`mfcce400.dll`, `olece400.dll`) and `Runtime.dll` ship with the app and run as guest code. We implement only
-  `coredll.dll` (449 functions), `commctrl.dll` (11) and `ws2.dll` (2) in TypeScript (HLE).
-- Plugin DLLs (`PluginB`, `PluginA`, `PluginC`, `PluginD`, ...) are loaded at runtime through `LoadLibraryW` and `GetProcAddressW`
-  (`mModuleCreate`).
-- Map data is read through `CreateFileForMappingW`, `CreateFileMappingW` and `MapViewOfFile` on files of up to 1.2 GB.
-- GPS arrives as NMEA through `CreateFileW("COMn:")`, `SetCommState` and `ReadFile` on a thread of its own.
+- MFC (`mfcce400.dll`, `olece400.dll`) and `Runtime.dll` run as guest code. We implement `coredll.dll` (449
+  functions), `commctrl.dll` (11) and `ws2.dll` (2).
+- Plugin DLLs are loaded through `LoadLibraryW`/`GetProcAddressW` (`mModuleCreate`).
+- Map data is memory-mapped (`CreateFileForMappingW`, `MapViewOfFile`) from files of up to 1.2 GB.
+- GPS arrives as NMEA through `CreateFileW("COMn:")` and `ReadFile` on its own thread.
 - Text is Korean, so the ANSI codepage is 949.
 
-## Process layout
+## Crates and packages
 
 ```
-main thread (src/shell, src/gps)                      worker (src/worker → everything below)
-  Preact shell UI: fake CE desktop, explorer,   ←→    Runtime
-  mount, screen canvas, GPS panel, logs                 machine   Rust/WASM ARMv4T core + TS binding
-  Geolocation → NMEA (src/gps)                          kernel    loader, HLE dispatch, threads, memory, sync
-                                                        fs        VFS, registry, COM/GPS, audio
-                                                        gwes      user (windows/messages) + gdi (drawing)
-                                                        coredll   CRT, codepages, float helpers
+wince/Cargo.toml        workspace
+  core/   wince-core    ARMv4T interpreter + page table + frame allocator. Also its own C API (wce_core_*).
+  hle/    wince-hle     Everything a CE process sees: loader, kernel, fs, registry, gwes (user + gdi), crt.
+                        Talks to the outside world only through the `Platform` trait (hle/src/platform.rs).
+  ffi/    wince-ffi     The embeddable emulator: C API wce_emu_* (include/wince.h) with a WcePlatform callback
+                        table; on wasm32 the same functions are exports and Platform is implemented by imports.
+  runner/ wince-runner  `wince-run`: a headless native runner (std::fs, fontdue, PNG frame dumps). Used to iterate on
+                        the target app without a browser.
+wince/src/              TypeScript (browser)
+  host/   the emulator worker: loads wince_ffi.wasm, implements the "wce_host" imports, speaks shared/protocol.ts
+  shell/  the main-thread UI: fake CE desktop, explorer, mounting, screen, input, logs, settings
+  gps/    Geolocation / simulator -> NMEA (sent to the worker as 'nmea' messages)
+  shared/protocol.ts   main thread <-> worker messages
 ```
 
-The emulator runs in a dedicated worker because the guest needs synchronous file reads:
-- Mounted folders arrive as `File` objects and are read with `FileReaderSync`.
-- Writes go to an OPFS overlay and use `FileSystemSyncAccessHandle`.
+The browser runs the emulator in a dedicated worker. Mounted folders arrive as `File` objects and are read with
+`FileReaderSync`. Writes go to an OPFS overlay through `FileSystemSyncAccessHandle`. The worker implements the
+`Platform` imports on top of those.
 
-Nothing in `src/machine`, `src/kernel`, `src/fs`, `src/gwes` or `src/coredll` may touch the DOM or `window`. All of
-them must also run under Node (vitest) with the Node fs backend.
+## HLE design rules (wince-hle)
+
+- One `Emu` struct (`hle/src/emu.rs`) holds everything: `core`, `plat`, `cfg`, `api`, and one state struct per module.
+- Module logic is **free functions over `&mut Emu`**. Module state structs hold data only. A module calls another
+  only through the `pub fn`s declared in that module's `mod.rs`; those signatures are the contract.
+- Guest memory: `crate::mem::*`. Faults on lazy pages go to `kernel::mapping::handle_fault`. Unrecoverable faults
+  inside an HLE call set `kernel.pending_fault`, and the kernel crashes the process after the call.
+- Handles: `kernel::handle_alloc(Box<dyn KernelObject>)`, `handle_get::<T>()`, `handle_close`. Objects from other
+  modules (fs files, find handles, serial ports) implement `KernelObject`.
+- APIs: `fn(&mut Emu, &mut ApiCall) -> ApiResult`, registered by each module's `register(&mut ApiTable)` under
+  (lower-case dll with ".dll", export name). Imports by ordinal go through `api::ordinals`. Internal guest-callable
+  procedures (built-in window classes) use pseudo-DLL names such as `"gwes.internal"` and get addresses from
+  `loader::thunk_for`.
+- Blocking: return `ApiResult::Block(WaitSpec { until, timeout_ms })`. The trap re-executes on wake with
+  `retry > 0`, so implementations are idempotent until they commit. Guest callbacks:
+  `kernel::call_guest(emu, addr, &args)` (synchronous, nests).
+- Calling convention: arguments in R0–R3, then `[SP]`, `[SP+4]` and so on; the caller cleans the stack. Doubles take
+  two words, low word first, with no even-register alignment. 64-bit results come back in R0:R1.
+- **Generic emulator rule** (from the repo-root CLAUDE.md): no app-specific hacks. Implement real CE behaviour; the
+  target app only exposes what is missing.
+- Keep files under 500 lines. Named constants live in a `constants.rs` per module. Look values up in the CE SDK
+  headers; never guess. CE struct layouts differ from desktop Win32 (e.g. `WIN32_FIND_DATAW` has `dwOID`).
+- Tests: `cargo test -p wince-hle <module>`. Use `testing::fake_emu` (FakePlatform: in-memory mounts, records
+  presents, sounds and events).
 
 ## Guest address space (one process)
 
@@ -42,56 +70,101 @@ them must also run under Node (vitest) with the Node fs backend.
 |---|---|
 | `0x00000000–0x0000FFFF` | unmapped (null guard) |
 | `0x00010000–…` | main exe at its fixed base |
-| `0x00200000–0x0FFFFFFF` | heap, VirtualAlloc, thread stacks (kernel/sys allocates bottom-up) |
-| `0x10000000–0x3FFFFFFF` | guest DLLs (kernel/loader allocates bottom-up, 64 KiB aligned, relocated) |
-| `0x40000000–0xEFFFFFFF` | memory-mapped file views (kernel/sys, lazily paged) |
-| `0xF0000000–0xF00FFFFF` | HLE thunks, 4 bytes apart (pages flagged `PTE_TRAP`), kernel/loader |
-| `0xF0100000–0xF010FFFF` | kernel-internal trap addresses (callback return, thread exit), kernel/sys |
-| `0xFFFFC000–0xFFFFCFFF` | KData page (see below), kernel/sys |
+| `0x00200000–0x0FFFFFFF` | heap, VirtualAlloc, thread stacks, contiguous allocations (kernel) |
+| `0x10000000–0x3FFFFFFF` | guest DLLs (loader, 64 KiB aligned, relocated) |
+| `0x40000000–0xEFFFFFFF` | memory-mapped file views (kernel, lazily paged) |
+| `0xF0000000–0xF00FFFFF` | HLE thunks, 4 bytes apart, pages flagged `PTE_TRAP` (loader) |
+| `0xF0100000–0xF010FFFF` | kernel-internal trap addresses (callback return, thread exit) |
+| `0xFFFFC000–0xFFFFCFFF` | KData page: `[0xFFFFC800]` = TLS array of the current thread, `[0xFFFFC808]` = thread id, `[0xFFFFC80C]` = process id |
 
-### KData (`PUserKData = 0xFFFFC800`)
+## Core API (wince-core, used by wince-hle)
 
-CE headers compile some kernel calls inline as reads of the KData page, so the guest reads it directly:
-- `UTlsPtr()` reads `*(u32*)0xFFFFC800`, the current thread's TLS slot array (64 u32 slots, slots 0–3 reserved).
-- `GetCurrentThreadId()` reads `*(u32*)(0xFFFFC800 + 0x004 + 4*1)` = `0xFFFFC808` (`SYSHANDLE_OFFSET` = 4, `SH_CURTHREAD` = 1).
-- `GetCurrentProcessId()` reads `*(u32*)0xFFFFC80C` (`SH_CURPROC` = 2).
+`wince_core::Core` is instance-based, with no global state.
 
-kernel/sys maps this page read-only to the guest and rewrites it on every thread switch.
+- `Core::new()`
+- `reg(i)`, `set_reg(i, v)`, `cpsr()`, `set_cpsr(v)`. r15 is the address of the next instruction.
+- `run(max_insns) -> u32`: returns `EXIT_*`. Read the details with `exit_args() -> (u32, u32)`.
+- `insn_count() -> u64`
+- `pte(addr)`, `set_pte(addr, v)`
+- `alloc_frame()`, `alloc_frames(n)` (contiguous), `free_frame(off)`, `frames_in_use()`, `host_slice(off, len) -> &mut [u8]`
+- `invalidate(addr, len)`
 
-## HLE calls
+Constants live in `wince_core::abi` (PTE_*, EXIT_*, FAULT_*, CPSR_*, ST_*). Native frames never move. The C API is
+`wce_core_*` in `core/include/wince_core.h`.
 
-1. When the loader resolves an import to an HLE DLL, it gets a thunk address from `loader.thunkFor(dll, name)`.
-   Imports by ordinal go through `src/coredll/ordinals.gen.ts` first.
-2. The guest branches there. The core sees `PTE_TRAP` on fetch and returns `EXIT_TRAP`.
-3. kernel/sys builds an `ApiCall`, runs `loader.apiForThunk(pc).impl`, then:
-   - number or object result: writes R0 (and R1), sets PC = LR & ~1 and CPSR.T = LR & 1.
-   - `BLOCK`: leaves PC on the thunk and suspends the thread. On wake the trap fires again and the impl runs with
-     `retry > 0`. Impls must therefore be idempotent until they commit. The usual shape: check the condition, block
-     if it is unmet, act once it is met.
-   - `NORETURN`: does nothing; the impl set the registers itself.
-4. An unknown API is a stub. It logs once and returns 0.
+## Emulator C API (wince-ffi, `ffi/include/wince.h`)
 
-Calling convention: arguments in R0–R3, then the stack at `[SP]`, `[SP+4]` and so on. The caller cleans the stack.
-Doubles take two consecutive words, low word first, with no even-register alignment. 64-bit results come back in
-R0:R1.
+```c
+typedef struct WceEmu WceEmu;
+typedef struct WcePlatform { void *user; /* one function pointer per Platform method, see wince.h */ } WcePlatform;
+WceEmu *wce_emu_new(const WcePlatform *p, const char *config_json);   /* config JSON = EmulatorConfig of protocol.ts */
+void    wce_emu_free(WceEmu *);
+int     wce_emu_mount(WceEmu *, const char *ce_path, uint32_t host_mount);
+int     wce_emu_unmount(WceEmu *, const char *ce_path);
+int     wce_emu_run(WceEmu *, const char *exe_path, const char *cmdline);   /* 1 = started */
+int     wce_emu_step(WceEmu *, double budget_ms);                          /* 0 busy, 1 idle, 2 exited */
+double  wce_emu_next_wake(WceEmu *);
+void    wce_emu_pointer(WceEmu *, int action /*0 down 1 move 2 up*/, int x, int y);
+void    wce_emu_key(WceEmu *, int down, uint32_t vk, uint32_t ch /*0 = none*/);
+void    wce_emu_push_gps(WceEmu *, const uint8_t *data, size_t len);
+int     wce_emu_list(WceEmu *, const char *ce_path, char *out_json, size_t cap); /* -1 missing, else bytes needed */
+void    wce_emu_stop(WceEmu *);
+```
 
-The guest calling host-implemented code back is `kernel.callGuest(addr, args)`, which nests synchronously. It sets
-LR to a kernel trap address and runs the scheduler until that address is reached on the same thread.
+## WASM ABI (wince_ffi.wasm <-> wince/src/host)
 
-## Coding rules
+**Exports** mirror the C API. Strings and buffers are (ptr, len) in wasm memory. JS allocates them with
+`wce_alloc(len) -> ptr` and releases them with `wce_free(ptr, len)`. The emulator handle is a u32.
+- `wce_emu_new(cfg_ptr, cfg_len) -> emu`
+- `wce_emu_mount(emu, path_ptr, path_len, mount) -> i32`
+- `wce_emu_unmount(emu, path_ptr, path_len) -> i32`
+- `wce_emu_run(emu, path_ptr, path_len, cmd_ptr, cmd_len) -> i32`
+- `wce_emu_step(emu, budget_ms: f64) -> i32`
+- `wce_emu_next_wake(emu) -> f64`
+- `wce_emu_pointer(emu, action, x, y)`
+- `wce_emu_key(emu, down, vk, ch)`
+- `wce_emu_push_gps(emu, ptr, len)`
+- `wce_emu_list(emu, path_ptr, path_len, out_ptr, out_cap) -> i32`
+- `wce_emu_stop(emu)`
+- `wce_emu_free(emu)`
+- `memory`
 
-- TypeScript, strict mode, ES2022, no `any` at module boundaries. Use only the interfaces in `src/runtime/types.ts`
-  across modules. Never import another module's internals.
-- Each module has an `index.ts` that exports its factory and `register*Apis(rt)`.
-- Handles are u32. `INVALID_HANDLE_VALUE` = 0xFFFFFFFF. Return Win32 error codes through `c.setLastError`.
-- Log with `rt.log.<level>(source, text)`. Never use `console.*` in runtime code.
-- Tests: vitest, files `*.test.ts` next to the code. Run them with `npx vitest run wince/src/<module>`.
-- Correctness beats speed, except in `src/machine` and `core/`, where speed matters too.
+**Imports**, from module `"wce_host"`. All strings are UTF-8. "Needed-length" calls return the bytes required. When
+that exceeds the capacity, Rust grows its buffer and calls again.
+
+| import | signature | notes |
+|---|---|---|
+| `log` | `(level i32, src_ptr, src_len, msg_ptr, msg_len)` | level 0 debug, 1 info, 2 warn, 3 error |
+| `now_ms` / `wall_ms` | `() -> f64` | monotonic / epoch ms |
+| `tz_offset_min` | `() -> i32` | |
+| `fs_stat` | `(mount, rel_ptr, rel_len, out_ptr) -> i32` | 1 = found; writes 40 bytes at out (8-aligned): `u32 is_dir, u32 attributes, f64 size, f64 ctime, f64 mtime, f64 atime` |
+| `fs_list` | `(mount, rel_ptr, rel_len, out_ptr, out_cap) -> i32` | -1 missing; else needed length of JSON `[{"name","isDir","size","attributes","ctime","mtime","atime"}]` |
+| `fs_open` | `(mount, rel_ptr, rel_len, flags) -> i32` | flags: 1 write, 2 create, 4 truncate; -1 = fail, else fd |
+| `fs_read` / `fs_write` | `(fd, pos f64, ptr, len) -> i32` | bytes transferred |
+| `fs_size` | `(fd) -> f64` | |
+| `fs_truncate` | `(fd, len f64) -> i32` | |
+| `fs_flush` / `fs_close` | `(fd)` | |
+| `fs_mkdir` / `fs_remove` / `fs_rmdir` | `(mount, rel_ptr, rel_len) -> i32` | 1 = ok |
+| `fs_rename` | `(mount, from_ptr, from_len, to_ptr, to_len) -> i32` | |
+| `fs_set_times` | `(mount, rel_ptr, rel_len, ctime f64, atime f64, mtime f64) -> i32` | NaN = unchanged |
+| `storage_get` | `(key_ptr, key_len, out_ptr, out_cap) -> i32` | -1 missing, else needed length |
+| `storage_set` | `(key_ptr, key_len, ptr, len)` | |
+| `present` | `(w, h, rgba_ptr, rgba_len, left, top, right, bottom)` | RGBA top-down, whole frame; dirty rect given |
+| `audio_play` | `(id, wav_ptr, wav_len, loop i32)` | |
+| `audio_stop` | `(id i32)` | -1 = all |
+| `audio_volume` | `(v u32)` | |
+| `font_metrics` | `(face_ptr, face_len, height, weight, italic, out_ptr)` | writes 5 i32: ascent, descent, internal_leading, avg_char_width, max_char_width |
+| `font_glyph` | `(face_ptr, face_len, height, weight, italic, ch u32, out_ptr, out_cap) -> i32` | -1 = none; else needed size `20 + w*h`: header 5 i32 (width, height, left, top, advance), then alpha bytes |
+| `emit` | `(json_ptr, json_len)` | `{"type":"state","state":"running|exited|crashed|idle","detail"}`, `{"type":"crash","reason","pc","regs":[17],"backtrace":[..]}`, `{"type":"stats","mips","frames","apiCalls"}` |
+
+The config JSON is `EmulatorConfig` from `src/shared/protocol.ts`:
+`{screenWidth, screenHeight, registrySeed: [{key, value, type, data}], gpsPorts, traceApi}`.
 
 ## Build and test
 
-- `npm run wince:core`: `cargo build --release --target wasm32-unknown-unknown` in `wince/core`, then copies the wasm to `wince/public/wince_core.wasm`.
-- `npm run wince:dev` and `npm run wince:build`: Vite (config at `wince/vite.config.ts`, root `wince/`).
-- `npx vitest run wince`: all tests.
-- `npx tsc -p wince/tsconfig.json`: type check.
-- `node wince/tools/peinfo.mjs <dir>`: PE header and import dump.
+- `npm run wince:wasm`: builds `wince-ffi` for wasm32-unknown-unknown and copies it to `wince/public/wince.wasm`.
+- `npm run wince:dev` and `npm run wince:build`: the browser shell.
+- `cargo test --workspace` (run in `wince/`).
+- `cargo run -p wince-runner --release -- --mount "\\Storage Card=<dir>" --run "\\Storage Card\\Bin\\App.exe" --frames out/`:
+  headless runs.
+- `npx vitest run --config wince/vitest.config.ts`: TS tests (gps, host).

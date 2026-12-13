@@ -1,0 +1,15 @@
+[package]
+name = "wince-ffi"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lib]
+# cdylib: wince_ffi.wasm for the browser and a .dll/.so/.dylib natively; staticlib for static embedding.
+crate-type = ["cdylib", "staticlib", "rlib"]
+
+[dependencies]
+wince-hle = { path = "../hle" }
+wince-core = { path = "../core" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

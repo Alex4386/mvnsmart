@@ -1,0 +1,13 @@
+[package]
+name = "wince-hle"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["rlib"]
+
+[dependencies]
+wince-core = { path = "../core" }
+# CP949 / UHC (WHATWG "euc-kr") and other codepages.
+encoding_rs = "0.8"

@@ -1,18 +1,9 @@
 [package]
 name = "wince-core"
-version = "0.1.0"
-edition = "2024"
-publish = false
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
 
 [lib]
-crate-type = ["cdylib", "rlib"]
-
-[profile.release]
-opt-level = 3
-lto = true
-codegen-units = 1
-panic = "abort"
-debug = false
-
-[profile.dev]
-panic = "abort"
+# rlib: used by wince-hle. cdylib/staticlib: the standalone core C API (wce_core_*) and wasm exports.
+crate-type = ["rlib", "cdylib", "staticlib"]

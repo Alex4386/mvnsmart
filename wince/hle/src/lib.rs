@@ -1,0 +1,16 @@
+//! wince-hle: Windows CE 5.0 userland (HLE) on top of the wince-core ARM interpreter.
+//! See wince/ARCHITECTURE.md. Module ownership: wince/docs/api-ownership.md.
+
+pub mod api;
+pub mod crt;
+pub mod emu;
+pub mod fs;
+pub mod gwes;
+pub mod kernel;
+pub mod loader;
+pub mod mem;
+pub mod platform;
+pub mod testing;
+
+pub use emu::{Config, DirEntry, Emu, InputEvent, PointerAction, StepResult};
+pub use platform::Platform;
