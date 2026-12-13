@@ -7,7 +7,12 @@
 		"check": "npm run build",
 		"preview": "vite preview",
 		"deploy": "vite build && wrangler pages deploy dist",
-		"purgecache": "bash -c 'set -a && source .env.purgecache && curl -s -X POST \"https://api.cloudflare.com/client/v4/zones/$CLOUDFLARE_ZONE_ID/purge_cache\" -H \"Authorization: Bearer $CLOUDFLARE_API_TOKEN\" -H \"Content-Type: application/json\" -d \"{\\\"hosts\\\":[\\\"$PURGE_DOMAIN\\\"]}\"'"
+		"purgecache": "bash -c 'set -a && source .env.purgecache && curl -s -X POST \"https://api.cloudflare.com/client/v4/zones/$CLOUDFLARE_ZONE_ID/purge_cache\" -H \"Authorization: Bearer $CLOUDFLARE_API_TOKEN\" -H \"Content-Type: application/json\" -d \"{\\\"hosts\\\":[\\\"$PURGE_DOMAIN\\\"]}\"'",
+		"wince:core": "cargo build --release --target wasm32-unknown-unknown --manifest-path wince/core/Cargo.toml && node -e \"require('fs').copyFileSync('wince/core/target/wasm32-unknown-unknown/release/wince_core.wasm','wince/public/wince_core.wasm')\"",
+		"wince:dev": "vite --config wince/vite.config.ts",
+		"wince:build": "npm run wince:core && vite build --config wince/vite.config.ts",
+		"wince:test": "vitest run --config wince/vitest.config.ts",
+		"wince:check": "tsc -p wince/tsconfig.json"
 	},
 	"dependencies": {
 		"clsx": "^2.1.1",
@@ -17,6 +22,7 @@
 	"devDependencies": {
 		"@preact/preset-vite": "^2.10.5",
 		"@tailwindcss/vite": "^4.2.4",
+		"@types/node": "^26.6.12",
 		"@typescript-eslint/eslint-plugin": "^8.59.2",
 		"@typescript-eslint/parser": "^8.59.2",
 		"capstone-wasm": "^1.0.3",
@@ -27,6 +33,7 @@
 		"vite": "^8.0.16",
 		"vite-bundle-analyzer": "^1.3.8",
 		"vite-plugin-singlefile": "^2.3.3",
+		"vitest": "^3.2.7",
 		"wrangler": "^4.103.0"
 	},
 	"eslintConfig": {
