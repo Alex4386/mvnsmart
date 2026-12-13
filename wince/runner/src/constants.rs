@@ -44,3 +44,5 @@ pub const DEFAULT_SECONDS: f64 = 30.0;
 pub const DEFAULT_FONT: &str = r"C:\Windows\Fonts\malgun.ttf";
 pub const FONTS_DIR: &str = r"C:\Windows\Fonts";
 pub const STORAGE_FILE: &str = "wince-storage.json";
+/// A device profile at the root of a mounted folder (same name as the browser shell uses).
+pub const PROFILE_FILE: &str = "wince-profile.json";

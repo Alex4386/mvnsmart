@@ -11,3 +11,6 @@ crate-type = ["rlib"]
 wince-core = { path = "../core" }
 # CP949 / UHC (WHATWG "euc-kr") and other codepages.
 encoding_rs = "0.8"
+# EmulatorConfig / device profile JSON.
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

@@ -13,7 +13,8 @@ use crate::gwes::{Point, Rect};
 use crate::testing::fake_emu;
 
 pub fn emu() -> (Emu, std::rc::Rc<std::cell::RefCell<crate::testing::FakeLog>>) {
-    fake_emu(Config::default())
+    // A fixed screen (not the default) so the expectations below don't depend on Config::default().
+    fake_emu(Config { screen_width: 480, screen_height: 272, ..Config::default() })
 }
 
 pub fn screen_px(emu: &mut Emu, x: i32, y: i32) -> u32 {

@@ -21,7 +21,10 @@ OPTIONS:
   --trace-from N           Like --trace-api, but only once N guest instructions have run
   --gps-nmea FILE          Feed NMEA sentences from FILE, one epoch per second
   --tap X,Y@SECONDS        Tap the screen at (X,Y) SECONDS after start (repeatable)
-  --screen WxH             Screen size (default 320x240)
+  --screen WxH             Screen size (default: the profile's, else 320x240)
+  --profile FILE           Device profile: EmulatorConfig JSON (screenWidth/screenHeight, registrySeed,
+                           gpsPorts). Without it, the first mounted folder that has wince-profile.json
+                           at its root supplies the profile.
   --frames DIR             Write PNG frames to DIR (the last frame on exit as last.png)
   --frame-every N          Also write every Nth presented frame (default 0 = only on exit)
   --font PATH              TrueType font for text (default C:\\Windows\\Fonts\\malgun.ttf if present,
@@ -52,7 +55,8 @@ pub struct Options {
     pub trace_from: Option<u64>,
     pub gps_nmea: Option<PathBuf>,
     pub taps: Vec<Tap>,
-    pub screen: (u32, u32),
+    pub screen: Option<(u32, u32)>,
+    pub profile: Option<PathBuf>,
     pub frames: Option<PathBuf>,
     pub frame_every: u32,
     pub font: Option<PathBuf>,
@@ -75,7 +79,8 @@ impl Default for Options {
             trace_from: None,
             gps_nmea: None,
             taps: Vec::new(),
-            screen: (320, 240),
+            screen: None,
+            profile: None,
             frames: None,
             frame_every: 0,
             font: None,
@@ -161,7 +166,8 @@ pub fn parse(args: &[String]) -> Result<Options, String> {
             "--trace-from" => o.trace_from = Some(num(flag, &val()?)?),
             "--gps-nmea" => o.gps_nmea = Some(PathBuf::from(val()?)),
             "--tap" => o.taps.push(parse_tap(&val()?)?),
-            "--screen" => o.screen = parse_screen(&val()?)?,
+            "--screen" => o.screen = Some(parse_screen(&val()?)?),
+            "--profile" => o.profile = Some(PathBuf::from(val()?)),
             "--frames" => o.frames = Some(PathBuf::from(val()?)),
             "--frame-every" => o.frame_every = num(flag, &val()?)?,
             "--font" => o.font = Some(PathBuf::from(val()?)),
@@ -198,7 +204,7 @@ mod tests {
         assert_eq!(o.run.as_deref(), Some(r"\Storage Card\Bin\a.exe"));
         assert_eq!((o.args.as_str(), o.seconds, o.max_insns, o.trace_api), ("-x", 5.0, Some(1000), true));
         assert_eq!(o.taps, vec![Tap { x: 1, y: 2, at_s: 1.0 }, Tap { x: 10, y: 20, at_s: 3.5 }]);
-        assert_eq!((o.screen, o.frame_every, o.tz, o.log_level), ((800, 480), 10, Some(540), 2));
+        assert_eq!((o.screen, o.frame_every, o.tz, o.log_level), (Some((800, 480)), 10, Some(540), 2));
     }
 
     #[test]

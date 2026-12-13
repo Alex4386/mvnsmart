@@ -7,7 +7,8 @@
 //! string and JSON document from the host is validated.
 
 pub mod codec;
-pub mod config;
+/// The EmulatorConfig JSON parser lives in wince-hle so native front ends share it.
+pub use wince_hle::config_json as config;
 pub mod constants;
 pub mod cplatform;
 pub mod ops;

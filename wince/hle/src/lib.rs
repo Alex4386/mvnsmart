@@ -2,6 +2,7 @@
 //! See wince/ARCHITECTURE.md. Module ownership: wince/docs/api-ownership.md.
 
 pub mod api;
+pub mod config_json;
 pub mod crt;
 pub mod emu;
 pub mod fs;

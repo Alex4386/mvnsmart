@@ -1,10 +1,10 @@
-//! `EmulatorConfig` (wince/src/shared/protocol.ts) JSON -> `wince_hle::Config`.
+//! `EmulatorConfig` (wince/src/shared/protocol.ts) JSON -> `Config`. The same document is a device profile
+//! (`wince-profile.json`): screen size, registry seed and GPS ports of a device.
 //! Every field is optional; missing ones take `Config::default()` values.
 
 use serde::Deserialize;
 use serde_json::Value;
-use wince_hle::emu::{RegSeed, RegSeedData};
-use wince_hle::Config;
+use crate::emu::{Config, RegSeed, RegSeedData};
 
 /// Every field may be missing or null (a `Partial<EmulatorConfig>` from JS); both mean "default".
 #[derive(Deserialize, Default)]

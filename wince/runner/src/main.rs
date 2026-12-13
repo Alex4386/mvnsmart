@@ -12,6 +12,7 @@ mod hostfs_tests;
 mod platform;
 mod report;
 mod storage;
+mod profile;
 mod tz;
 
 use constants::*;
@@ -98,12 +99,21 @@ fn run(o: cli::Options) -> i32 {
         None => None,
     };
 
-    let cfg = Config {
-        screen_width: o.screen.0,
-        screen_height: o.screen.1,
-        trace_api: o.trace_api,
-        ..Config::default()
+    let mut cfg = match profile::load(o.profile.as_deref(), &o.mounts) {
+        Ok(Some((path, cfg))) => {
+            eprintln!("[info] runner: device profile {}", path.display());
+            cfg
+        }
+        Ok(None) => Config::default(),
+        Err(e) => {
+            eprintln!("wince-run: {e}");
+            return 2;
+        }
     };
+    if let Some((w, h)) = o.screen {
+        (cfg.screen_width, cfg.screen_height) = (w, h);
+    }
+    cfg.trace_api |= o.trace_api;
     let mut emu = Emu::new(Box::new(plat), cfg);
     for (ce, id) in &mounts {
         if !emu.mount(ce, *id) {
