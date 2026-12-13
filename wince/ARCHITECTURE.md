@@ -170,7 +170,7 @@ that exceeds the capacity, Rust grows its buffer and calls again.
 | `emit` | `(json_ptr, json_len)` | `{"type":"state","state":"running|exited|crashed|idle","detail"}`, `{"type":"crash","reason","pc","regs":[17],"backtrace":[..]}`, `{"type":"stats","mips","frames","apiCalls"}` |
 
 The config JSON is `EmulatorConfig` from `src/shared/protocol.ts`:
-`{screenWidth, screenHeight, registrySeed: [{key, value, type, data}], gpsOutputs: [{device, protocol, sentences?}], gpsApi, traceApi, hostDlls?, profileScript?}` (`gpsPorts: ["COM1:"]` is still read as
+`{screenWidth, screenHeight, registrySeed: [{key, value, type, data}], gpsOutputs: [{device, protocol, sentences?}], gpsApi, traceApi, hostDlls?, profileScript?, patches?}` (`gpsPorts: ["COM1:"]` is still read as
 NMEA outputs).
 
 **Host DLLs** (`hostDlls`): DLLs a device has that are not part of CE (OEM drivers and libraries), as
@@ -183,6 +183,13 @@ The native runner also takes `{name, path}` (a file relative to the profile). St
 the device manager: `RegisterDevice` loads the DLL and calls `XXX_Init`; `CreateFile("XXXn:")` -> `XXX_Open`;
 `ReadFile`/`WriteFile`/`DeviceIoControl` -> `XXX_Read`/`XXX_Write`/`XXX_IOControl`; `CloseHandle` -> `XXX_Close`;
 `DeregisterDevice` -> `XXX_Deinit`.
+
+**Binary patches** (`patches`, `hle/src/patch.rs`): `{module, rva | addr, bytes, expect?, name?}`, like thpatch's
+binhacks. When a module of that file name loads, the loader writes `bytes` (hex or a byte array) into its image after the
+relocations and before any of its code runs; `rva` is the offset crash reports show (`app.dll+0x1A2B0`), `addr` an
+address at the image's preferred base. With `expect` the patch applies only where those bytes are, so a patch for one
+build skips another (logged). The files on disk are never changed. A profile script can compute patches (Uint8Array
+bytes become hex).
 
 **Profile scripts** (`profileScript`, `src/shared/profile-script.ts`): a profile may be an ES module (`wince-profile.js`)
 whose default export is the profile object (or a function returning it). Its `hostDlls` exports are real functions

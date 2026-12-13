@@ -13,6 +13,7 @@ pub mod host_dll;
 pub mod kernel;
 pub mod loader;
 pub mod mem;
+pub mod patch;
 pub mod platform;
 pub mod testing;
 

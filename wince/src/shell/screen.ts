@@ -3,9 +3,10 @@ import type { ZoomOption } from './constants';
 
 /**
  * The scale for a zoom option. 'fit' picks the largest integer scale that fits the available area (crisp pixels),
- * or a fractional one below 1x when even 1x does not fit.
+ * or a fractional one below 1x when even 1x does not fit. 'fill' is fractional: as large as fits.
  */
 export function zoomScale(zoom: ZoomOption, width: number, height: number, availW: number, availH: number): number {
+  if (zoom === 'fill') return fillScale(width, height, availW, availH);
   if (zoom !== 'fit') return Number(zoom);
   if (width <= 0 || height <= 0 || availW <= 0 || availH <= 0) return 1;
   const s = Math.min(availW / width, availH / height);

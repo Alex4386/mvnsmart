@@ -12,6 +12,7 @@ import type { ShellController } from '../controller';
 import { clampDim } from '../settings';
 import { GpsOutputsEditor } from './GpsOutputsEditor';
 import { HostDllsEditor } from './HostDllsEditor';
+import { PatchesEditor } from './PatchesEditor';
 import { useShell } from './hooks';
 import { RegistrySeedEditor } from './RegistrySeedEditor';
 
@@ -93,6 +94,15 @@ export function SettingsPanel({ ctrl }: { ctrl: ShellController }) {
         description="DLLs the device has that are not part of Windows CE: the DLL file itself, or a JavaScript/WebAssembly plugin implementing its exports (stream drivers load through RegisterDevice)."
       >
         <HostDllsEditor ctrl={ctrl} />
+      </Section>
+
+      <Separator />
+
+      <Section
+        title="Binary patches"
+        description="Bytes written into an EXE or DLL as it loads (the files themselves are not changed). A profile can carry them."
+      >
+        <PatchesEditor ctrl={ctrl} />
       </Section>
 
       <Separator />

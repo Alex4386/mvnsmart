@@ -185,4 +185,92 @@ describe('audio player', () => {
     expect(made).toHaveLength(2);
     expect(made[1].resumes).toBe(1);
   });
+
+  it('after the lock screen interrupts a context, the next tap replaces it even if it claims to run again', async () => {
+    const made: Array<{ state: string; onstatechange: (() => void) | null; closed: boolean }> = [];
+    class LockCtx {
+      state = 'running';
+      onstatechange: (() => void) | null = null;
+      closed = false;
+      sampleRate = 44100;
+      destination = {};
+      currentTime = 0;
+      constructor() {
+        made.push(this);
+      }
+      createGain() {
+        return { gain: { value: 1 }, connect() {} };
+      }
+      createBuffer() {
+        return { duration: 0.01, copyToChannel() {} };
+      }
+      createBufferSource() {
+        return { connect() {}, disconnect() {}, start() {}, onended: null };
+      }
+      resume() {
+        return new Promise(() => undefined); // never settles, like iOS after the lock screen
+      }
+      close() {
+        this.closed = true;
+        return Promise.resolve();
+      }
+    }
+    vi.stubGlobal('AudioContext', LockCtx);
+    const p = new AudioPlayer(() => undefined);
+    p.handleWave({ type: 'wave', op: 'open', id: 1, channels: 1, rate: 8000 });
+    p.handleWave({ type: 'wave', op: 'data', id: 1, pcm: new ArrayBuffer(4) });
+    expect(p.isBlocked).toBe(false);
+    made[0].state = 'interrupted'; // locked
+    made[0].onstatechange?.();
+    made[0].state = 'running'; // unlocked: WebKit says running, but it stays silent
+    made[0].onstatechange?.();
+    p.wake();
+    expect(p.isBlocked).toBe(true); // the "tap for sound" button shows
+    p.unlock(); // the tap
+    expect(made).toHaveLength(2);
+    expect(made[0].closed).toBe(true);
+    expect(p.isBlocked).toBe(false);
+  });
+
+  it('a gesture whose resume never settles makes the next gesture replace the context', async () => {
+    vi.useFakeTimers();
+    try {
+      const made: Array<{ closed: boolean }> = [];
+      class HangCtx {
+        state = 'suspended';
+        onstatechange: (() => void) | null = null;
+        closed = false;
+        sampleRate = 44100;
+        destination = {};
+        constructor() {
+          made.push(this);
+        }
+        createGain() {
+          return { gain: { value: 1 }, connect() {} };
+        }
+        createBuffer() {
+          return {};
+        }
+        createBufferSource() {
+          return { connect() {}, disconnect() {}, start() {}, onended: null };
+        }
+        resume() {
+          return new Promise(() => undefined);
+        }
+        close() {
+          this.closed = true;
+          return Promise.resolve();
+        }
+      }
+      vi.stubGlobal('AudioContext', HangCtx);
+      const p = new AudioPlayer(() => undefined);
+      p.unlock();
+      vi.advanceTimersByTime(5000);
+      p.unlock();
+      expect(made).toHaveLength(2);
+      expect(made[0].closed).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

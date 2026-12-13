@@ -13,6 +13,8 @@ describe('screen geometry', () => {
     expect(zoomScale('fit', 480, 272, 1500, 900)).toBe(3);
     expect(zoomScale('fit', 480, 272, 960, 2000)).toBe(2);
     expect(zoomScale('fit', 480, 272, 240, 1000)).toBe(0.5);
+    expect(zoomScale('fill', 480, 272, 1200, 2000)).toBe(2.5);
+    expect(zoomScale('fill', 480, 272, 2000, 680)).toBe(2.5);
   });
 
   it('maps pointer positions to clamped guest pixels', () => {

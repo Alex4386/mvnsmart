@@ -1,6 +1,6 @@
 /** Plays the worker's 'audio' (PlaySound) and 'wave' (waveOut stream) messages with WebAudio. Main thread only. */
 import type { FromWorker } from '../shared/protocol';
-import { WAVE_VOLUME_CHANNEL_MAX } from './constants';
+import { AUDIO_RESUME_TIMEOUT_MS, WAVE_VOLUME_CHANNEL_MAX } from './constants';
 import { WaveStreams } from './wave-stream';
 
 type AudioMsg = Extract<FromWorker, { type: 'audio' }>;
@@ -45,7 +45,7 @@ export class AudioPlayer {
   }
 
   private update(): void {
-    const b = this.wanted && this.ctx !== null && this.ctx.state !== 'running';
+    const b = this.wanted && this.ctx !== null && (this.ctx.state !== 'running' || this.stale);
     if (b === this.blocked) return;
     this.blocked = b;
     this.onBlocked(b);
@@ -56,8 +56,21 @@ export class AudioPlayer {
     this.update();
   }
 
-  /** A resume that did not bring the context back (iOS can leave one 'interrupted' for good): the next gesture replaces it. */
+  /**
+   * The context cannot be trusted to play again, so the next gesture replaces it: a resume did not bring it back,
+   * or the system interrupted it (iOS lock screen, call, another app's audio). WebKit can leave such a context
+   * 'interrupted' for good, never settle its resume(), or report 'running' while staying silent.
+   */
   private stale = false;
+
+  /** The context changed state: an interruption, or a stop while the page was hidden, makes it stale. */
+  private stateChanged(ctx: AudioContext): void {
+    if (this.ctx !== ctx) return;
+    const state = ctx.state as string;
+    const hidden = typeof document !== 'undefined' && document.visibilityState === 'hidden';
+    if (state === 'interrupted' || (state !== 'running' && hidden)) this.stale = true;
+    this.update();
+  }
 
   /**
    * Browsers keep AudioContexts suspended until a user gesture, and Safari suspends or interrupts them again when
@@ -67,24 +80,29 @@ export class AudioPlayer {
   unlock(): void {
     if (this.ctx && (this.stale || this.ctx.state === 'closed')) this.replaceContext();
     const ctx = this.context();
-    if (!ctx || ctx.state === 'running') return;
+    if (!ctx || ctx.state === 'running') {
+      this.update(); // a replacement context created in the gesture can start out running
+      return;
+    }
     this.primeOutput(ctx);
-    ctx.resume().then(
-      () => {
-        if (this.ctx === ctx && ctx.state !== 'running') this.stale = true;
-        this.update();
-      },
-      () => {
-        if (this.ctx === ctx) this.stale = true;
-        this.update();
-      },
-    );
+    let settled = false;
+    const fail = () => {
+      settled = true;
+      if (this.ctx === ctx && ctx.state !== 'running') this.stale = true;
+      this.update();
+    };
+    ctx.resume().then(fail, fail);
+    // A resume that never settles (seen on iOS after the lock screen) also means: replace it on the next tap.
+    setTimeout(() => {
+      if (!settled) fail();
+    }, AUDIO_RESUME_TIMEOUT_MS);
   }
 
   /** Back from the background without a gesture: desktop browsers resume an already-allowed context here. */
   wake(): void {
     const ctx = this.ctx;
-    if (ctx && ctx.state !== 'running' && ctx.state !== 'closed') void ctx.resume().catch(() => undefined);
+    if (ctx && !this.stale && ctx.state !== 'running' && ctx.state !== 'closed') void ctx.resume().catch(() => undefined);
+    this.update(); // a context made stale while hidden shows the "tap for sound" button now
   }
 
   /** A silent one-sample buffer started in the gesture: older iOS unlocks output only on a source started there. */
@@ -114,8 +132,9 @@ export class AudioPlayer {
   private context(): AudioContext | null {
     if (this.ctx) return this.ctx;
     if (typeof AudioContext === 'undefined') return null;
-    this.ctx = new AudioContext();
-    this.ctx.onstatechange = () => this.update();
+    const ctx = new AudioContext();
+    this.ctx = ctx;
+    ctx.onstatechange = () => this.stateChanged(ctx);
     this.gain = this.ctx.createGain();
     this.gain.gain.value = this.volume;
     this.gain.connect(this.ctx.destination);

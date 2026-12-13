@@ -18,6 +18,7 @@ import {
   type ZoomOption,
 } from './constants';
 import { validateHostDlls } from './host-dlls';
+import { validatePatches } from './patches';
 
 export interface ShellSettings {
   /** A RESOLUTION_PRESETS id or RESOLUTION_CUSTOM. */
@@ -34,6 +35,8 @@ export interface ShellSettings {
   hostDllsText: string;
   /** Source of the applied profile script (its host DLLs run in the worker); "" = none. */
   profileScript: string;
+  /** Raw JSON text of a BinaryPatch[] (kept as typed so invalid drafts are not lost). */
+  patchesText: string;
   traceApi: boolean;
   zoom: ZoomOption;
   gpsMode: GpsMode;
@@ -58,6 +61,7 @@ export const DEFAULT_SETTINGS: ShellSettings = {
   registrySeedText: '[]',
   hostDllsText: '[]',
   profileScript: '',
+  patchesText: '[]',
   traceApi: false,
   zoom: 'fit',
   gpsMode: 'off',
@@ -175,6 +179,7 @@ export function toEmulatorConfig(s: ShellSettings): EmulatorConfig {
   const { width, height } = resolveResolution(s);
   const seed = validateRegistrySeed(s.registrySeedText);
   const dlls = validateHostDlls(s.hostDllsText);
+  const patches = validatePatches(s.patchesText);
   return {
     screenWidth: width,
     screenHeight: height,
@@ -184,6 +189,7 @@ export function toEmulatorConfig(s: ShellSettings): EmulatorConfig {
     traceApi: s.traceApi,
     ...(dlls.ok && dlls.dlls.length ? { hostDlls: dlls.dlls } : {}),
     ...(s.profileScript.trim() ? { profileScript: s.profileScript } : {}),
+    ...(patches.ok && patches.patches.length ? { patches: patches.patches } : {}),
   };
 }
 

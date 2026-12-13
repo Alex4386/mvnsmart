@@ -107,6 +107,23 @@ export interface EmulatorConfig {
   hostDlls?: HostDllSpec[];
   /** Source of the profile script (shared/profile-script.ts) whose `hostDlls` are added to these. */
   profileScript?: string;
+  /** Bytes written into module images as they load (hle/src/patch.rs). */
+  patches?: BinaryPatch[];
+}
+
+/**
+ * A binary patch of a module image, applied after relocations and before its code runs. The place is an RVA or an
+ * address at the module's preferred image base (as a disassembler shows it). With `expect`, the patch applies only
+ * where those bytes are (so it skips other builds of the file). Bytes are hex, in memory order.
+ */
+export interface BinaryPatch {
+  /** File name, e.g. "app.exe" or "engine.dll". */
+  module: string;
+  rva?: number;
+  addr?: number;
+  bytes: string;
+  expect?: string;
+  name?: string;
 }
 
 /**

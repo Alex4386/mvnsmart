@@ -235,6 +235,7 @@ pub fn load_image(emu: &mut Emu, bytes: &[u8], path: &str, is_exe: bool, ctx: &m
     for (ty, rva) in st.unsupported.iter().take(16) {
         emu.log(LogLevel::Warn, LOG_SRC, &format!("{name}: unsupported relocation type {ty} at rva 0x{rva:X} ignored"));
     }
+    apply_patches(emu, &name, &mut img, pe.image_base);
     let exports = parse_exports(&img, pe.dir(IMAGE_DIRECTORY_ENTRY_EXPORT));
     let imports = parse_imports(&img, pe.dir(IMAGE_DIRECTORY_ENTRY_IMPORT)).map_err(bad)?;
     let prot = pe::page_protections(&pe);
@@ -276,6 +277,25 @@ pub fn load_image(emu: &mut Emu, bytes: &[u8], path: &str, is_exe: bool, ctx: &m
         ctx.order.push(base);
     }
     Ok(base)
+}
+
+/// Applies the profile's binary patches for this module to its relocated image, logging each outcome.
+fn apply_patches(emu: &mut Emu, name: &str, img: &mut [u8], image_base: u32) {
+    use crate::patch::Outcome;
+    let mut log = Vec::new();
+    for p in emu.cfg.patches.iter().filter(|p| p.module == name) {
+        log.push(match p.apply(img, image_base) {
+            Outcome::Applied { rva } => (LogLevel::Info, format!("{name}: patch \"{}\" applied at rva 0x{rva:X} ({} bytes)", p.name, p.bytes.len())),
+            Outcome::OutOfRange => (LogLevel::Warn, format!("{name}: patch \"{}\" is outside the image: skipped", p.name)),
+            Outcome::Mismatch { rva, found } => {
+                let hex: String = found.iter().map(|b| format!("{b:02x}")).collect();
+                (LogLevel::Warn, format!("{name}: patch \"{}\" skipped: expected bytes not found at rva 0x{rva:X} (found {hex})", p.name))
+            }
+        });
+    }
+    for (level, text) in log {
+        emu.log(level, LOG_SRC, &text);
+    }
 }
 
 /// Loads (or references) a module by name or path. Already-loaded modules match by file name.

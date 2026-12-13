@@ -23,6 +23,8 @@ struct ConfigJson {
     /// OEM DLLs of the device: {"name", "image": base64} or a plugin {"name", "exports": {...} | [...]}. Other fields
     /// (plugin code and data) are the host's business.
     host_dlls: Option<Vec<Value>>,
+    /// Binary patches of module images: {"module", "rva" | "addr", "bytes", "expect"?, "name"?} (patch.rs).
+    patches: Option<Vec<Value>>,
 }
 
 #[derive(Deserialize)]
@@ -77,6 +79,9 @@ pub fn parse_config(json: &[u8]) -> Result<Config, String> {
             return Err(format!("config: hostDlls: {} is listed twice", dll.name));
         }
         cfg.host_dlls.push(dll);
+    }
+    for (i, p) in j.patches.unwrap_or_default().iter().enumerate() {
+        cfg.patches.push(crate::patch::parse(p, i).map_err(|e| format!("config: patches: {e}"))?);
     }
     for s in j.registry_seed.unwrap_or_default() {
         let value = s.value.unwrap_or_default();

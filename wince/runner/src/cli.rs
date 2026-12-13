@@ -26,6 +26,7 @@ OPTIONS:
   --screen WxH             Screen size (default: the profile's, else 320x240)
   --profile FILE           Device profile JSON: screenWidth/screenHeight, registrySeed,
                            gpsOutputs [{device, protocol: nmea|sirf|ubx, sentences?}], gpsApi,
+                           patches [{module, rva|addr, bytes, expect?, name?}] (binary patches),
                            mounts [{cePath, hostDir}] and autorun {exe, args}. hostDir is relative to
                            the profile; a mount without one is asked for on the terminal. Without
                            --profile: wince-profile.json at the root of a --mount folder, else in the

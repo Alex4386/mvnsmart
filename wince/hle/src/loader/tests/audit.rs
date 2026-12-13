@@ -220,3 +220,27 @@ fn trailing_dot_means_no_extension() {
     assert!(name_matches("foo", "FOO."));
     assert!(!name_matches("foo.dll", "foo."));
 }
+
+#[test]
+fn profile_patches_change_the_loaded_image_where_the_expected_bytes_are() {
+    let cfg = crate::config_json::parse_config(
+        br#"{"patches": [
+            {"module": "TEST.DLL", "rva": "0x1004", "expect": "04 05 06 07", "bytes": "aa bb cc dd", "name": "by rva"},
+            {"module": "test.dll", "addr": "0x101010", "bytes": [1, 2, 3, 4], "name": "by preferred address"},
+            {"module": "test.dll", "rva": "0x1020", "expect": "ffffffff", "bytes": "00000000", "name": "other build"},
+            {"module": "other.dll", "rva": "0x1000", "bytes": "00", "name": "not this module"}
+        ]}"#,
+    )
+    .unwrap();
+    assert_eq!(TEST_BASE + 0x1010, 0x10_1010, "the second patch targets rva 0x1010 at the preferred base");
+    let (mut emu, log) = fake_emu(cfg);
+    let mut ctx = LoadCtx::default();
+    let base = modules::load_image(&mut emu, &test_dll(), PATH, false, &mut ctx, true).unwrap();
+    assert_eq!(vm::peek32(&emu, base + 0x1004), Some(0xddcc_bbaa));
+    assert_eq!(vm::peek32(&emu, base + 0x1010), Some(0x0403_0201));
+    assert_eq!(vm::peek32(&emu, base + 0x1020), Some(0x2322_2120), "a patch whose expected bytes differ is skipped");
+    assert_eq!(vm::peek32(&emu, base + 0x1000), Some(0x0302_0100));
+    let lines = &log.borrow().lines;
+    assert!(lines.iter().any(|(l, _, m)| *l == LogLevel::Warn && m.contains("\"other build\" skipped") && m.contains("20212223")));
+    assert_eq!(lines.iter().filter(|(_, _, m)| m.contains("applied")).count(), 2);
+}

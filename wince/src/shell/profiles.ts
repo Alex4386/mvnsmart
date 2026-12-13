@@ -8,7 +8,7 @@
  * source is kept in `script`, which the emulator worker runs for the host DLL functions. Saved and exported, such a
  * profile is JSON with the source in "script".
  */
-import type { GpsOutput, HostDllSpec, RegistrySeedEntry } from '../shared/protocol';
+import type { BinaryPatch, GpsOutput, HostDllSpec, RegistrySeedEntry } from '../shared/protocol';
 import {
   MAX_SCREEN_DIM,
   MIN_SCREEN_DIM,
@@ -17,6 +17,7 @@ import {
   RESOLUTION_PRESETS,
 } from './constants';
 import { hostDllsToText, validateHostDllList, validateHostDlls } from './host-dlls';
+import { patchesToText, validatePatchList, validatePatches } from './patches';
 import { entriesToText } from './registry-seed';
 import { evaluateProfileScript } from '../shared/profile-script';
 import { DEFAULT_SETTINGS, normalizeGpsDevice, resolveResolution, sanitizeGpsOutputs, validateRegistrySeed, type ShellSettings } from './settings';
@@ -50,6 +51,8 @@ export interface DeviceProfile {
   gpsApi?: boolean;
   traceApi?: boolean;
   hostDlls?: HostDllSpec[];
+  /** Binary patches of module images (patches.ts). */
+  patches?: BinaryPatch[];
   /** Profile script source (its hostDlls run in the worker). */
   script?: string;
   mounts?: ProfileMount[];
@@ -145,6 +148,12 @@ export function parseProfile(text: string): ProfileParse {
     if (v.dlls.length) p.hostDlls = v.dlls;
   }
 
+  if (raw.patches != null) {
+    const v = validatePatchList(raw.patches);
+    if (!v.ok) return { ok: false, error: `patches: ${v.errors[0]}` };
+    if (v.patches.length) p.patches = v.patches;
+  }
+
   if (raw.script != null) {
     if (typeof raw.script !== 'string') return { ok: false, error: '"script" must be the source of a profile script' };
     if (raw.script.trim()) p.script = raw.script;
@@ -192,7 +201,8 @@ export async function parseProfileScript(source: string): Promise<ProfileParse> 
   if (hostDlls != null && !Array.isArray(hostDlls)) return { ok: false, error: '"hostDlls" must be an array' };
   let text: string;
   try {
-    text = JSON.stringify(plain);
+    // Byte arrays (Uint8Array) become plain arrays; patches.ts turns them into hex.
+    text = JSON.stringify(plain, (_k, v: unknown) => (ArrayBuffer.isView(v) ? Array.from(v as Uint8Array) : v));
   } catch (e) {
     return { ok: false, error: `Profile script: the profile is not plain data (${(e as Error).message})` };
   }
@@ -220,6 +230,8 @@ export function profileFromSettings(s: ShellSettings, extra: { name?: string; mo
   if (s.traceApi) p.traceApi = true;
   const dlls = validateHostDlls(s.hostDllsText);
   if (dlls.ok && dlls.dlls.length) p.hostDlls = dlls.dlls;
+  const patches = validatePatches(s.patchesText);
+  if (patches.ok && patches.patches.length) p.patches = patches.patches;
   if (s.profileScript.trim()) p.script = s.profileScript;
   if (extra.mounts?.length) p.mounts = extra.mounts;
   if (extra.autorun) p.autorun = extra.autorun;
@@ -243,6 +255,7 @@ export function settingsFromProfile(p: DeviceProfile): Partial<ShellSettings> {
   if (p.gpsOutputs !== undefined) out.gpsOutputs = p.gpsOutputs;
   if (p.gpsApi !== undefined) out.gpsApi = p.gpsApi;
   out.hostDllsText = hostDllsToText(p.hostDlls ?? []);
+  out.patchesText = patchesToText(p.patches ?? []);
   out.profileScript = p.script ?? '';
   if (p.traceApi !== undefined) out.traceApi = p.traceApi;
   return out;

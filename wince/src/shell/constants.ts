@@ -100,8 +100,13 @@ export const WAVE_START_LEAD_S = 0.05;
  * Events that grant user activation (HTML spec): a touch counts on its release (pointerup/touchend/click), a mouse
  * on the press. Audio and Safari's location prompt start only inside one of these.
  */
+/** A gesture's AudioContext.resume() that has not settled by then counts as failed (the next gesture replaces the context). */
+export const AUDIO_RESUME_TIMEOUT_MS = 1500;
+
 export const USER_ACTIVATION_EVENTS = ['pointerdown', 'pointerup', 'touchend', 'click', 'keydown'] as const;
 
-export const ZOOM_OPTIONS = ['1', '2', '3', 'fit'] as const;
+/** Fixed integer zooms, 'fit' (largest integer scale that fits) and 'fill' (fractional: fills the area). */
+export const ZOOM_OPTIONS = ['1', '2', '3', 'fit', 'fill'] as const;
 export type ZoomOption = (typeof ZOOM_OPTIONS)[number];
+export const ZOOM_LABELS: Partial<Record<ZoomOption, string>> = { fit: 'Fit to window (integer)', fill: 'Fit screen' };
 

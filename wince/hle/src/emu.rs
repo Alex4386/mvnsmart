@@ -35,11 +35,13 @@ pub struct Config {
     pub trace_api: bool,
     /// OEM DLLs of the device (host_dll.rs).
     pub host_dlls: Vec<crate::host_dll::HostDll>,
+    /// Binary patches applied to module images as they load (patch.rs).
+    pub patches: Vec<crate::patch::BinPatch>,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Config { screen_width: 320, screen_height: 240, registry_seed: Vec::new(), gps: gps::GpsConfig::default(), trace_api: false, host_dlls: Vec::new() }
+        Config { screen_width: 320, screen_height: 240, registry_seed: Vec::new(), gps: gps::GpsConfig::default(), trace_api: false, host_dlls: Vec::new(), patches: Vec::new() }
     }
 }
 

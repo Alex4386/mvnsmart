@@ -42,7 +42,7 @@ import {
   MenubarTrigger,
 } from '@/components/ui/menubar';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
-import { ZOOM_OPTIONS, type ZoomOption } from '../constants';
+import { ZOOM_LABELS, ZOOM_OPTIONS, type ZoomOption } from '../constants';
 import type { ShellController, ShellState } from '../controller';
 import { canPickFolder } from '../mount';
 import { gpsBadge } from './GpsPanel';
@@ -212,7 +212,7 @@ export function MenuBar(p: Props) {
             <MenubarRadioGroup value={state.settings.zoom} onValueChange={(v) => ctrl.updateSettings({ zoom: v as ZoomOption })}>
               {ZOOM_OPTIONS.map((z) => (
                 <MenubarRadioItem key={z} value={z}>
-                  {z === 'fit' ? 'Fit to window' : `${z}×`}
+                  {ZOOM_LABELS[z] ?? `${z}×`}
                 </MenubarRadioItem>
               ))}
             </MenubarRadioGroup>
