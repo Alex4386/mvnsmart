@@ -5,7 +5,6 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { ScrollArea } from '@/components/ui/scroll-area';
 import type { ExitReport } from '../controller';
 import { formatRegisters } from '../screen';
 
@@ -112,11 +111,11 @@ export function ExitDialog({ report, onClose }: { report: ExitReport | null; onC
           <DialogDescription className="break-words">{summary}</DialogDescription>
         </DialogHeader>
         {c && (
-          <ScrollArea className="max-h-[50vh] rounded-md border bg-muted/40">
+          <div className="max-h-[50vh] min-w-0 overflow-auto overscroll-contain rounded-md border bg-muted/40">
             <pre aria-label="Crash details" className="p-3 font-mono text-xs leading-snug select-text">
               {details}
             </pre>
-          </ScrollArea>
+          </div>
         )}
         <DialogFooter>
           {c && (

@@ -7,7 +7,6 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { ScrollArea } from '@/components/ui/scroll-area';
 import type { ShellController } from '../controller';
 import { pluginCount } from '../host-dlls';
 import { type Autorun, type DeviceProfile, type ProfileMount, type SavedProfile, withoutUrl } from '../profiles';
@@ -63,7 +62,7 @@ export function SaveProfileDialog({ ctrl, mode, profiles, onOpenChange }: SavePr
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-lg">
         <form
-          className="flex flex-col gap-4"
+          className="flex min-w-0 flex-col gap-4"
           onSubmit={(e) => {
             e.preventDefault();
             if (mode === 'save') {
@@ -96,7 +95,7 @@ export function SaveProfileDialog({ ctrl, mode, profiles, onOpenChange }: SavePr
               <Input id="profile-args" className="font-mono text-xs" value={args} onChange={(e) => setArgs(e.target.value)} />
             </div>
           </div>
-          <div className="flex flex-col gap-1.5 rounded-lg border bg-muted/30 p-2.5 text-xs">
+          <div className="flex min-w-0 flex-col gap-1.5 rounded-lg border bg-muted/30 p-2.5 text-xs">
             <div className="flex flex-wrap gap-1">
               {profileFacts(preview).map((f) => (
                 <Badge key={f} variant="secondary">
@@ -136,7 +135,7 @@ function ProfileRow({ ctrl, saved, active, profiles, onApplied }: { ctrl: ShellC
   const mounts = saved.profile.mounts ?? [];
   const setMounts = (next: ProfileMount[]) => ctrl.setProfileMounts(saved.id, next);
   return (
-    <li className="flex flex-col gap-1.5 rounded-lg border p-2.5">
+    <li className="flex min-w-0 flex-col gap-1.5 rounded-lg border p-2.5">
       <div className="flex items-center gap-2">
         {editing ? (
           <form
@@ -196,10 +195,10 @@ function ProfileRow({ ctrl, saved, active, profiles, onApplied }: { ctrl: ShellC
         ))}
       </div>
       {mounts.length > 0 && (
-        <ul className="flex flex-col gap-0.5 text-xs">
+        <ul className="flex min-w-0 flex-col gap-0.5 text-xs">
           {mounts.map((m, i) => (
             <li key={m.cePath} className="flex min-w-0 items-center gap-2 font-mono">
-              <span className="shrink-0">{m.cePath}</span>
+              <span className="max-w-[45%] shrink-0 truncate">{m.cePath}</span>
               <span className="min-w-0 flex-1 truncate text-muted-foreground" title={m.url}>
                 {m.url ?? m.hostDir ?? '(asked for)'}
               </span>
@@ -252,13 +251,15 @@ export function ProfilesDialog({ ctrl, open, profiles, onOpenChange }: { ctrl: S
             </EmptyHeader>
           </Empty>
         ) : (
-          <ScrollArea className="max-h-[55dvh]">
-            <ul className="flex flex-col gap-2 pr-2">
+          // A plain scroller: Radix ScrollArea wraps content in a display:table box that grows to the longest URL,
+          // so nothing truncates and rows run past the dialog on a narrow screen.
+          <div className="max-h-[55dvh] min-w-0 overflow-x-hidden overflow-y-auto overscroll-contain">
+            <ul className="flex min-w-0 flex-col gap-2">
               {state.profiles.map((p) => (
                 <ProfileRow key={p.id} ctrl={ctrl} saved={p} active={state.profile?.id === p.id} profiles={profiles} onApplied={() => onOpenChange(false)} />
               ))}
             </ul>
-          </ScrollArea>
+          </div>
         )}
         <DialogFooter>
           <Button variant="outline" onClick={profiles.pickImport}>
