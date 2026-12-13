@@ -288,10 +288,21 @@ fn callback_thread(emu: &Emu) -> Option<ThreadId> {
 }
 
 pub fn call_guest(emu: &mut Emu, addr: u32, args: &[u32]) -> u32 {
+    let tid = callback_thread(emu);
+    call_guest_with(emu, tid, addr, args)
+}
+
+/// call_guest on a given thread (which may be suspended: a thread running a callback is scheduled regardless).
+pub fn call_guest_on(emu: &mut Emu, tid: ThreadId, addr: u32, args: &[u32]) -> u32 {
+    let tid = Some(tid).filter(|t| emu.kernel.threads.map.contains_key(t));
+    call_guest_with(emu, tid, addr, args)
+}
+
+fn call_guest_with(emu: &mut Emu, tid: Option<ThreadId>, addr: u32, args: &[u32]) -> u32 {
     if emu.kernel.sched.exited {
         return 0;
     }
-    let Some(tid) = callback_thread(emu) else {
+    let Some(tid) = tid else {
         emu.log(LogLevel::Error, "kernel", &format!("call_guest(0x{addr:08x}) with no thread"));
         return 0;
     };

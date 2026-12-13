@@ -56,7 +56,7 @@ int main(void) {
     CHECK(sizeof(WceStat) == 40);
     CHECK(sizeof(WceGlyphHeader) == 20);
     CHECK(sizeof(WceFontMetrics) == 20);
-    CHECK(sizeof(WcePlatform) == 28 * sizeof(void *));
+    CHECK(sizeof(WcePlatform) == 32 * sizeof(void *));
     /* Field order must match wince_ffi::WcePlatform (see the Rust test platform_field_offsets). */
     CHECK(offsetof(WcePlatform, log) == 1 * sizeof(void *));
     CHECK(offsetof(WcePlatform, fs_stat) == 5 * sizeof(void *));
@@ -65,6 +65,8 @@ int main(void) {
     CHECK(offsetof(WcePlatform, present) == 21 * sizeof(void *));
     CHECK(offsetof(WcePlatform, font_glyph) == 26 * sizeof(void *));
     CHECK(offsetof(WcePlatform, emit) == 27 * sizeof(void *));
+    CHECK(offsetof(WcePlatform, wave_open) == 28 * sizeof(void *));
+    CHECK(offsetof(WcePlatform, wave_close) == 31 * sizeof(void *));
 
     /* NULL platform and bad configs are rejected without crashing. */
     CHECK(wce_emu_new(NULL, NULL) == NULL);

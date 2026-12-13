@@ -14,7 +14,7 @@ fn config_defaults_and_empty() {
     let c = parse_config(b"").unwrap();
     assert_eq!((c.screen_width, c.screen_height, c.trace_api), (320, 240, false));
     let c = parse_config(b"{}").unwrap();
-    assert!(c.registry_seed.is_empty() && c.gps_ports.is_empty());
+    assert!(c.registry_seed.is_empty() && c.gps.outputs.is_empty() && !c.gps.api);
 }
 
 #[test]
@@ -30,7 +30,7 @@ fn config_full() {
       ]}"#;
     let c = parse_config(j).unwrap();
     assert_eq!((c.screen_width, c.screen_height, c.trace_api), (800, 480, true));
-    assert_eq!(c.gps_ports, vec!["COM2:".to_string()]);
+    assert_eq!(c.gps.outputs.iter().map(|o| o.device.as_str()).collect::<Vec<_>>(), ["COM2:"]);
     let d: Vec<RegSeedData> = c.registry_seed.iter().map(|s| s.data.clone()).collect();
     assert_eq!(
         d,
@@ -204,7 +204,7 @@ fn write_needed_nul() {
 #[test]
 fn platform_table_layout() {
     // wince.h: `void *user` plus 27 function pointers.
-    assert_eq!(std::mem::size_of::<crate::WcePlatform>(), 28 * std::mem::size_of::<usize>());
+    assert_eq!(std::mem::size_of::<crate::WcePlatform>(), 32 * std::mem::size_of::<usize>());
     assert_eq!(std::mem::align_of::<crate::WcePlatform>(), std::mem::align_of::<usize>());
 }
 

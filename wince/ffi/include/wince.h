@@ -157,6 +157,15 @@ typedef struct WcePlatform {
      *   {"type":"crash","reason":"...","pc":N,"regs":[17 numbers],"backtrace":["..."]}
      *   {"type":"stats","mips":N,"frames":N,"apiCalls":N} */
     void (*emit)(void *user, const char *json, size_t json_len);
+
+    /* Streamed audio (waveOut). A stream plays interleaved signed 16-bit little-endian PCM, channels (1 or 2) at
+     * rate Hz. The emulator keeps time itself (a buffer counts as played once its duration has passed): play what
+     * arrives back to back, starting at once when the stream has run dry. NULL = no streamed audio.
+     * wave_reset drops everything the stream has queued or is playing (pause, reset, break loop). */
+    void (*wave_open)(void *user, uint32_t id, uint32_t channels, uint32_t rate);
+    void (*wave_write)(void *user, uint32_t id, const uint8_t *pcm, size_t pcm_len);
+    void (*wave_reset)(void *user, uint32_t id);
+    void (*wave_close)(void *user, uint32_t id);
 } WcePlatform;
 
 /* -- Emulator ------------------------------------------------------------------------------------------------ */
@@ -168,7 +177,11 @@ typedef struct WceEmu WceEmu;
  *   {"screenWidth":480,"screenHeight":272,
  *    "registrySeed":[{"key":"HKEY_LOCAL_MACHINE\\SOFTWARE\\X","value":"Name","type":"REG_SZ|REG_DWORD|REG_BINARY|
  *                     REG_MULTI_SZ","data": string | number | "hex bytes" | [strings]}],
- *    "gpsPorts":["COM1:"], "traceApi":false}
+ *    "gpsOutputs":[{"device":"COM2:","protocol":"nmea|sirf|ubx","sentences":["RMC","GGA","GSA","GSV","VTG"]}],
+ *    "gpsApi":false, "traceApi":false}
+ * gpsOutputs: serial devices ("COMn:" or any stream-driver name such as "GPD0:") that carry GPS data, each in its
+ * protocol; missing = every COMn: carries NMEA ("gpsPorts":["COM1:"] is the older form). gpsApi: provide
+ * gpsapi.dll (GPS Intermediate Driver).
  * Returns NULL if platform is NULL or the config is invalid (the reason goes to platform->log). */
 WceEmu *wce_emu_new(const WcePlatform *platform, const char *config_json);
 
@@ -195,8 +208,15 @@ void wce_emu_pointer(WceEmu *emu, int action, int x, int y);
 /* down: 1 key down, 0 key up; vk: CE virtual-key code (1..255); ch: Unicode character it produces, 0 = none. */
 void wce_emu_key(WceEmu *emu, int down, uint32_t vk, uint32_t ch);
 
-/* Appends NMEA bytes (e.g. "$GPRMC,...\r\n") to the GPS serial stream. */
+/* Appends raw receiver bytes (e.g. recorded "$GPRMC,...\r\n") to every NMEA GPS output as is. */
 void wce_emu_push_gps(WceEmu *emu, const uint8_t *data, size_t len);
+
+/* Reports this second's position (call about once per second). Every GPS output encodes it in its protocol and
+ * GPSID reports it. has_fix 0 = no fix (outputs still send time). time_ms: UTC ms since 1970 (NaN = now). Unknown
+ * values: NaN for alt (m above MSL; NaN = 2D fix), speed (m/s), heading (degrees true), accuracy (m), and
+ * satellites < 0. */
+void wce_emu_set_gps_fix(WceEmu *emu, int has_fix, double time_ms, double lat, double lon, double alt, double speed,
+                         double heading, double accuracy, int satellites);
 
 /* Lists a guest directory as UTF-8 JSON [{"name":..,"isDir":..,"size":..,"mtime":..}].
  * Returns -1 if it does not exist, else the JSON length in bytes (excluding the NUL). The JSON is copied only when

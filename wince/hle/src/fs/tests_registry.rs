@@ -140,7 +140,7 @@ fn flush_is_debounced() {
     // Clock has not advanced since init: nothing written yet.
     assert!(emu.plat.storage_get(REGISTRY_STORAGE_KEY).is_none());
     assert!(emu.fs.registry.dirty);
-    push_gps_data(&mut emu, b"");
+    serial_push(&mut emu, "COM1:", b"");
     assert!(emu.plat.storage_get(REGISTRY_STORAGE_KEY).is_none());
     flush_registry(&mut emu);
     assert!(emu.plat.storage_get(REGISTRY_STORAGE_KEY).is_some());

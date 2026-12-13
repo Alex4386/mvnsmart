@@ -35,7 +35,8 @@ fn create_file_w(emu: &mut Emu, c: &mut ApiCall) -> ApiResult {
     let Some(raw) = guest::read_path(emu, name_ptr) else {
         return fail(emu, c, ERROR_INVALID_PARAMETER, INVALID_HANDLE_VALUE);
     };
-    if let Some(port) = path::com_port_name(&raw) {
+    let gps_device = || path::device_name(&raw).filter(|d| emu.cfg.gps.stream_for(d).is_some());
+    if let Some(port) = path::com_port_name(&raw).or_else(gps_device) {
         return comm_api::open_port(emu, c, &port);
     }
     if path::is_device_name(&raw) {

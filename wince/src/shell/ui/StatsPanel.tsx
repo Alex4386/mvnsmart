@@ -1,64 +1,45 @@
-/** Emulator statistics and mounted folders. */
-import { useEffect, useState } from 'preact/hooks';
+/** Emulator statistics. */
 import type { ShellController } from '../controller';
-import { useShell } from './ce';
+import { useShell, useTicker } from './hooks';
 
 function uptime(ms: number): string {
   const s = Math.floor(ms / 1000);
   return `${Math.floor(s / 3600)}:${String(Math.floor(s / 60) % 60).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
 }
 
+function Stat({ label, value }: { label: string; value: string | number }) {
+  return (
+    <div className="rounded-lg border p-3">
+      <div className="text-xs text-muted-foreground">{label}</div>
+      <div className="mt-0.5 font-mono text-lg font-medium tabular-nums">{value}</div>
+    </div>
+  );
+}
+
 export function StatsPanel({ ctrl }: { ctrl: ShellController }) {
   const state = useShell(ctrl);
-  const [, setNow] = useState(0);
-  useEffect(() => {
-    const id = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(id);
-  }, []);
+  useTicker(1000);
   const st = state.stats;
 
   return (
-    <div class="flex flex-col gap-4 text-sm">
-      <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 font-mono text-xs">
-        <dt class="text-neutral-400">State</dt>
-        <dd>{state.phase === 'running' ? `running ${state.running}` : state.phase}</dd>
-        <dt class="text-neutral-400">Uptime</dt>
-        <dd>{st.startedAt ? uptime(Date.now() - st.startedAt) : '-'}</dd>
-        <dt class="text-neutral-400">MIPS</dt>
-        <dd>{st.mips.toFixed(2)}</dd>
-        <dt class="text-neutral-400">Frames/s</dt>
-        <dd>{st.fps}</dd>
-        <dt class="text-neutral-400">API calls</dt>
-        <dd>{st.apiCalls}</dd>
-        <dt class="text-neutral-400">Screen</dt>
-        <dd>
+    <div className="flex flex-col gap-3 text-sm">
+      <div className="grid grid-cols-2 gap-2">
+        <Stat label="MIPS" value={st.mips.toFixed(2)} />
+        <Stat label="Frames/s" value={st.fps} />
+        <Stat label="API calls" value={st.apiCalls} />
+        <Stat label="Uptime" value={st.startedAt ? uptime(Date.now() - st.startedAt) : '-'} />
+      </div>
+      <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-xs">
+        <dt className="text-muted-foreground">State</dt>
+        <dd className="font-mono">{state.phase === 'running' ? `running ${state.running}` : state.phase}</dd>
+        <dt className="text-muted-foreground">Screen</dt>
+        <dd className="font-mono">
           {state.screen.width}×{state.screen.height}
           {state.frameFallback ? ' (frames by message)' : ''}
         </dd>
-        <dt class="text-neutral-400">Isolation</dt>
-        <dd>{globalThis.crossOriginIsolated ? 'cross-origin isolated' : 'not isolated'}</dd>
+        <dt className="text-muted-foreground">Isolation</dt>
+        <dd className="font-mono">{globalThis.crossOriginIsolated ? 'cross-origin isolated' : 'not isolated'}</dd>
       </dl>
-
-      <section aria-label="Mounted folders">
-        <h3 class="mb-1 font-semibold">Mounted folders</h3>
-        {state.mounts.length === 0 && <p class="text-xs text-neutral-400">None.</p>}
-        <ul class="flex flex-col gap-1">
-          {state.mounts.map((m) => (
-            <li key={m.cePath} class="flex items-center gap-2 text-xs">
-              <span class="font-mono">{m.cePath}</span>
-              <span class="text-neutral-400">
-                {m.name}, {m.files} files, {m.status}
-                {m.status === 'mounted' ? (m.persistent ? ', writes saved (OPFS)' : ', writes in memory') : ''}
-              </span>
-              {m.note && <span class="text-amber-300">{m.note}</span>}
-              <span class="flex-1" />
-              <button type="button" class="panel-btn" disabled={state.running !== null} onClick={() => ctrl.unmount(m.cePath)}>
-                Unmount
-              </button>
-            </li>
-          ))}
-        </ul>
-      </section>
     </div>
   );
 }

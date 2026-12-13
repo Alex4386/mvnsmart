@@ -117,6 +117,30 @@ pub fn push_gps(emu: &mut Emu, data: &[u8]) {
     }
 }
 
+/// A fix from scalar arguments: NaN = unknown, satellites < 0 = unknown, has_fix 0 = "no fix" at time_ms.
+#[allow(clippy::too_many_arguments)]
+pub fn set_gps_fix(emu: &mut Emu, has_fix: i32, time_ms: f64, lat: f64, lon: f64, alt: f64, speed: f64, heading: f64, accuracy: f64, satellites: i32) {
+    let opt = |v: f64| v.is_finite().then_some(v);
+    let time_ms = if time_ms.is_finite() { time_ms } else { emu.plat.now_ms() };
+    let valid = has_fix != 0 && lat.is_finite() && lon.is_finite() && (-90.0..=90.0).contains(&lat) && (-180.0..=180.0).contains(&lon);
+    let fix = if valid {
+        wince_hle::gps::Fix {
+            valid: true,
+            time_ms,
+            lat,
+            lon,
+            alt_m: opt(alt),
+            speed_mps: opt(speed),
+            heading_deg: opt(heading),
+            accuracy_m: opt(accuracy),
+            satellites: u32::try_from(satellites).ok(),
+        }
+    } else {
+        wince_hle::gps::Fix::none(time_ms)
+    };
+    emu.set_gps_fix(fix);
+}
+
 /// JSON listing of a guest directory, None if it does not exist.
 pub fn list_json(emu: &mut Emu, ce_path: &[u8]) -> Option<String> {
     let p = text(emu, "list path", ce_path)?;

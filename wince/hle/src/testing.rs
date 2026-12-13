@@ -14,6 +14,17 @@ pub struct FakeLog {
     pub presents: u32,
     pub last_frame: Vec<u8>,
     pub sounds: Vec<(u32, usize, bool)>,
+    /// Every wave_* call, in order.
+    pub wave: Vec<WaveCall>,
+}
+
+/// A Platform wave_* call recorded by FakePlatform.
+#[derive(Clone, Debug, PartialEq)]
+pub enum WaveCall {
+    Open { id: u32, channels: u32, rate: u32 },
+    Write { id: u32, samples: Vec<i16> },
+    Reset(u32),
+    Close(u32),
 }
 
 #[derive(Clone, Default)]
@@ -198,6 +209,19 @@ impl Platform for FakePlatform {
     }
     fn audio_stop(&mut self, _id: Option<u32>) {}
     fn audio_volume(&mut self, _v: u32) {}
+    fn wave_open(&mut self, id: u32, channels: u32, rate: u32) {
+        self.log.borrow_mut().wave.push(WaveCall::Open { id, channels, rate });
+    }
+    fn wave_write(&mut self, id: u32, pcm: &[u8]) {
+        let samples = pcm.chunks_exact(2).map(|s| i16::from_le_bytes([s[0], s[1]])).collect();
+        self.log.borrow_mut().wave.push(WaveCall::Write { id, samples });
+    }
+    fn wave_reset(&mut self, id: u32) {
+        self.log.borrow_mut().wave.push(WaveCall::Reset(id));
+    }
+    fn wave_close(&mut self, id: u32) {
+        self.log.borrow_mut().wave.push(WaveCall::Close(id));
+    }
     fn font_metrics(&mut self, font: &FontSpec) -> FontMetrics {
         let h = font.height.max(1);
         FontMetrics { ascent: h * 4 / 5, descent: h - h * 4 / 5, internal_leading: 0, avg_char_width: h / 2, max_char_width: h }

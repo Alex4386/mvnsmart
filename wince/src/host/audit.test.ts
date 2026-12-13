@@ -82,6 +82,7 @@ function fakeExports(script: { run?: () => number; step?: () => number }) {
     wce_emu_pointer: () => undefined,
     wce_emu_key: () => undefined,
     wce_emu_push_gps: () => undefined,
+    wce_emu_set_gps_fix: () => undefined,
     wce_emu_list: () => -1,
     wce_emu_stop: () => undefined,
     wce_emu_free: () => undefined,
@@ -95,7 +96,7 @@ function hostWith(x: WinceExports) {
   const h = host as unknown as Record<string, unknown>;
   h.api = new WasmApi(x);
   h.emu = 1;
-  h.config = { screenWidth: 480, screenHeight: 272, registrySeed: [], gpsPorts: [], traceApi: false };
+  h.config = { screenWidth: 480, screenHeight: 272, registrySeed: [], gpsOutputs: [], gpsApi: false, traceApi: false };
   return { host, posted, h };
 }
 

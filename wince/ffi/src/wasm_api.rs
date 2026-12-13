@@ -184,6 +184,23 @@ pub extern "C" fn wce_emu_push_gps(emu: u32, ptr: u32, len: u32) {
     with_emu(emu, (), |e| ops::push_gps(e, d))
 }
 
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub extern "C" fn wce_emu_set_gps_fix(
+    emu: u32,
+    has_fix: i32,
+    time_ms: f64,
+    lat: f64,
+    lon: f64,
+    alt: f64,
+    speed: f64,
+    heading: f64,
+    accuracy: f64,
+    satellites: i32,
+) {
+    with_emu(emu, (), |e| ops::set_gps_fix(e, has_fix, time_ms, lat, lon, alt, speed, heading, accuracy, satellites))
+}
+
 /// -1 = missing, else the JSON length; the JSON is copied only if it fits in `out_cap`.
 #[unsafe(no_mangle)]
 pub extern "C" fn wce_emu_list(emu: u32, path_ptr: u32, path_len: u32, out_ptr: u32, out_cap: u32) -> i32 {

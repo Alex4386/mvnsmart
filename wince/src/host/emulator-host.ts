@@ -1,5 +1,5 @@
 /** The worker-side emulator: owns the wasm instance, the emulator handle, mounts and the run loop. */
-import type { EmulatorConfig, FromWorker, InputEvent, LogRecord, MountSpec } from '../shared/protocol';
+import type { EmulatorConfig, FromWorker, GpsFix, InputEvent, LogRecord, MountSpec } from '../shared/protocol';
 import { BaseLayer, fileReaderSyncReader } from './base-layer';
 import {
   LOG_BATCH_MAX,
@@ -131,6 +131,10 @@ export class EmulatorHost {
         audioPlay: (id, wav, loop) => this.post({ type: 'audio', op: 'play', id, wav: wav.buffer as ArrayBuffer, loop }, [wav.buffer as ArrayBuffer]),
         audioStop: (id) => this.post({ type: 'audio', op: 'stop', id }),
         audioVolume: (value) => this.post({ type: 'audio', op: 'volume', value }),
+        waveOpen: (id, channels, rate) => this.post({ type: 'wave', op: 'open', id, channels, rate }),
+        waveWrite: (id, pcm) => this.post({ type: 'wave', op: 'data', id, pcm: pcm.buffer as ArrayBuffer }, [pcm.buffer as ArrayBuffer]),
+        waveReset: (id) => this.post({ type: 'wave', op: 'reset', id }),
+        waveClose: (id) => this.post({ type: 'wave', op: 'close', id }),
         unknownImport: (m, n) => this.log(3, SOURCE, `wince.wasm called unknown import ${m}.${n} (ABI mismatch?)`),
       },
       () => api!.mem,
@@ -340,9 +344,9 @@ export class EmulatorHost {
     this.loop.kick();
   }
 
-  nmea(data: string): void {
+  gpsFix(fix: GpsFix | null, time: number): void {
     if (!this.api || !this.emu) return;
-    this.call('wce_emu_push_gps', undefined, (a, emu) => a.pushGps(emu, utf8(data)));
+    this.call('wce_emu_set_gps_fix', undefined, (a, emu) => a.setGpsFix(emu, fix, time));
     this.loop.kick();
   }
 

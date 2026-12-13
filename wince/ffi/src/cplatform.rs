@@ -31,6 +31,9 @@ pub type AudioVolumeFn = unsafe extern "C" fn(*mut c_void, u32);
 pub type FontMetricsFn = unsafe extern "C" fn(*mut c_void, *const c_char, usize, i32, i32, i32, *mut i32);
 pub type FontGlyphFn = unsafe extern "C" fn(*mut c_void, *const c_char, usize, i32, i32, i32, u32, *mut u8, usize) -> i32;
 pub type EmitFn = unsafe extern "C" fn(*mut c_void, *const c_char, usize);
+pub type WaveOpenFn = unsafe extern "C" fn(*mut c_void, u32, u32, u32);
+pub type WaveWriteFn = unsafe extern "C" fn(*mut c_void, u32, *const u8, usize);
+pub type WaveIdFn = unsafe extern "C" fn(*mut c_void, u32);
 
 /// Layout must match `WcePlatform` in include/wince.h field for field.
 #[repr(C)]
@@ -64,6 +67,11 @@ pub struct WcePlatform {
     pub font_metrics: Option<FontMetricsFn>,
     pub font_glyph: Option<FontGlyphFn>,
     pub emit: Option<EmitFn>,
+    // Appended after emit (older embedders that zero-initialise the struct get no streamed audio).
+    pub wave_open: Option<WaveOpenFn>,
+    pub wave_write: Option<WaveWriteFn>,
+    pub wave_reset: Option<WaveIdFn>,
+    pub wave_close: Option<WaveIdFn>,
 }
 
 /// `Platform` over a copied `WcePlatform`. The embedder guarantees `user` stays valid and that the callbacks honour
@@ -271,6 +279,26 @@ impl Platform for CPlatform {
             let j = codec::event_json(&event);
             let (p, l) = s(&j);
             unsafe { f(self.t.user, p, l) }
+        }
+    }
+    fn wave_open(&mut self, id: u32, channels: u32, rate: u32) {
+        if let Some(f) = self.t.wave_open {
+            unsafe { f(self.t.user, id, channels, rate) }
+        }
+    }
+    fn wave_write(&mut self, id: u32, pcm: &[u8]) {
+        if let Some(f) = self.t.wave_write {
+            unsafe { f(self.t.user, id, pcm.as_ptr(), pcm.len()) }
+        }
+    }
+    fn wave_reset(&mut self, id: u32) {
+        if let Some(f) = self.t.wave_reset {
+            unsafe { f(self.t.user, id) }
+        }
+    }
+    fn wave_close(&mut self, id: u32) {
+        if let Some(f) = self.t.wave_close {
+            unsafe { f(self.t.user, id) }
         }
     }
 }

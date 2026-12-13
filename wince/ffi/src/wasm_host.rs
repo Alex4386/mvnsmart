@@ -73,6 +73,14 @@ unsafe extern "C" {
     ) -> i32;
     #[link_name = "emit"]
     fn host_emit(json_ptr: *const c_char, json_len: usize);
+    #[link_name = "wave_open"]
+    fn host_wave_open(id: u32, channels: u32, rate: u32);
+    #[link_name = "wave_write"]
+    fn host_wave_write(id: u32, pcm_ptr: *const u8, pcm_len: usize);
+    #[link_name = "wave_reset"]
+    fn host_wave_reset(id: u32);
+    #[link_name = "wave_close"]
+    fn host_wave_close(id: u32);
 }
 
 type U = *mut c_void;
@@ -159,6 +167,18 @@ unsafe extern "C" fn a_glyph(_: U, f: S, fl: usize, h: i32, w: i32, i: i32, ch: 
 unsafe extern "C" fn a_emit(_: U, p: S, l: usize) {
     unsafe { host_emit(p, l) }
 }
+unsafe extern "C" fn a_wave_open(_: U, id: u32, ch: u32, rate: u32) {
+    unsafe { host_wave_open(id, ch, rate) }
+}
+unsafe extern "C" fn a_wave_write(_: U, id: u32, p: *const u8, l: usize) {
+    unsafe { host_wave_write(id, p, l) }
+}
+unsafe extern "C" fn a_wave_reset(_: U, id: u32) {
+    unsafe { host_wave_reset(id) }
+}
+unsafe extern "C" fn a_wave_close(_: U, id: u32) {
+    unsafe { host_wave_close(id) }
+}
 
 /// The wasm Platform: CPlatform over the import adapters.
 pub type WasmPlatform = CPlatform;
@@ -193,5 +213,9 @@ pub fn wasm_platform() -> WasmPlatform {
         font_metrics: Some(a_metrics),
         font_glyph: Some(a_glyph),
         emit: Some(a_emit),
+        wave_open: Some(a_wave_open),
+        wave_write: Some(a_wave_write),
+        wave_reset: Some(a_wave_reset),
+        wave_close: Some(a_wave_close),
     })
 }

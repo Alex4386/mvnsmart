@@ -1,0 +1,105 @@
+/**
+ * Profile actions for the menus and dialogs: apply (mounting archive URLs and asking for the other mounts), import
+ * from a .json file, export, and offering a wince-profile.json found in something just mounted.
+ */
+import { useCallback, useRef } from 'react';
+import { toast } from 'sonner';
+import type { ShellController } from '../controller';
+import type { CollectedFolder } from '../mount';
+import { downloadText } from '../profile-file';
+import { parseProfile, profileFileName, profileToText, type DeviceProfile, type SavedProfile } from '../profiles';
+import type { FoundProfile, MountActions } from './use-mount';
+
+/** Extensions offered by the profile import picker. */
+export const PROFILE_ACCEPT = '.json,application/json';
+
+export interface ProfileActions {
+  /** `folder`: a folder already collected that takes the profile's first waiting mount. */
+  apply: (profile: DeviceProfile, meta?: { id?: string | null; name?: string }, folder?: CollectedFolder) => void;
+  applySaved: (saved: SavedProfile) => void;
+  /** Opens the file picker; the chosen files are saved to the list (and the last one applied). */
+  pickImport: () => void;
+  importInput: React.RefObject<HTMLInputElement | null>;
+  onImportInput: (files: FileList | null) => void;
+  exportProfile: (profile: DeviceProfile) => void;
+  /** Called by useMount when a mounted folder holds a profile. */
+  onFound: (found: FoundProfile) => void;
+}
+
+export function useProfiles(ctrl: ShellController, mount: MountActions): ProfileActions {
+  const importInput = useRef<HTMLInputElement>(null);
+
+  const apply = useCallback(
+    (profile: DeviceProfile, meta: { id?: string | null; name?: string } = {}, folder?: CollectedFolder) => {
+      const urls = ctrl.applyProfile(profile, meta);
+      if (folder && ctrl.state.profile?.pending.length) ctrl.mountFolder(folder);
+      for (const m of urls) if (m.url) mount.mountUrl(m.url, m.cePath);
+      const ask = ctrl.state.profile?.pending.filter((p) => !urls.some((u) => u.cePath === p)) ?? [];
+      const name = ctrl.state.profile?.name ?? 'Profile';
+      if (ask.length) {
+        toast.info(`Applied "${name}"`, {
+          description: `Mount a folder or archive for ${ask.join(', ')}${profile.autorun ? '; the program starts when everything is mounted' : ''}.`,
+          duration: 10_000,
+        });
+      } else {
+        toast.success(`Applied "${name}"`, { description: ctrl.state.running ? 'Device settings apply at the next run.' : undefined });
+      }
+    },
+    [ctrl, mount],
+  );
+
+  const applySaved = useCallback((s: SavedProfile) => apply(s.profile, { id: s.id, name: s.name }), [apply]);
+
+  const onImportInput = useCallback(
+    (files: FileList | null) => {
+      void (async () => {
+        for (const file of Array.from(files ?? [])) {
+          const r = parseProfile(await file.text());
+          if (!r.ok) {
+            toast.error(`${file.name} is not a valid profile`, { description: r.error });
+            continue;
+          }
+          const name = r.profile.name ?? file.name.replace(/(\.wince-profile)?\.json$/i, '');
+          const saved = ctrl.saveProfile(name, r.profile);
+          toast.success(`Imported "${saved.name}"`, { action: { label: 'Apply', onClick: () => applySaved(saved) } });
+        }
+      })();
+    },
+    [ctrl, applySaved],
+  );
+
+  const exportProfile = useCallback((profile: DeviceProfile) => {
+    downloadText(profileFileName(profile.name), profileToText(profile));
+  }, []);
+
+  const onFound = useCallback(
+    ({ folder, cePath, profile }: FoundProfile) => {
+      const name = profile.name ?? folder.name;
+      toast.info(`"${folder.name}" has a device profile`, {
+        description: name !== folder.name ? `"${name}"` : undefined,
+        duration: 15_000,
+        action: {
+          label: 'Apply',
+          onClick: () => {
+            // The folder holding the profile is the profile's first mount when none names where it was put.
+            const mounts = profile.mounts ?? [];
+            const here = mounts.some((m) => m.cePath.toLowerCase() === cePath.toLowerCase());
+            if (mounts.length && !here && !ctrl.state.running) ctrl.unmount(cePath);
+            apply(profile, { name }, mounts.length && !here && !ctrl.state.running ? folder : undefined);
+          },
+        },
+      });
+    },
+    [ctrl, apply],
+  );
+
+  return {
+    apply,
+    applySaved,
+    pickImport: () => importInput.current?.click(),
+    importInput,
+    onImportInput,
+    exportProfile,
+    onFound,
+  };
+}

@@ -268,7 +268,8 @@ pub fn load_image(emu: &mut Emu, bytes: &[u8], path: &str, is_exe: bool, ctx: &m
 
 /// Loads (or references) a module by name or path. Already-loaded modules match by file name.
 pub fn load_by_name(emu: &mut Emu, name: &str, importer_dir: Option<&str>, ctx: &mut LoadCtx, resolve: bool) -> Result<u32, LoadErr> {
-    if let Some(dll) = hle_dll(name) {
+    // gpsapi.dll exists only on devices with the GPS Intermediate Driver (Config::gps.api).
+    if let Some(dll) = hle_dll(name).filter(|d| *d != GPSAPI_DLL || emu.cfg.gps.api) {
         return Ok(ensure_hle(emu, dll, false));
     }
     if let Some(h) = find_loaded(emu, name) {

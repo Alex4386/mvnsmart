@@ -3,6 +3,9 @@
 #![allow(dead_code)]
 
 // ── PE headers (winnt.h) ──
+/// The GPS Intermediate Driver API DLL, provided only when Config::gps.api is set.
+pub const GPSAPI_DLL: &str = "gpsapi.dll";
+
 pub const IMAGE_DOS_SIGNATURE: u16 = 0x5A4D;
 pub const IMAGE_NT_SIGNATURE: u32 = 0x0000_4550;
 pub const IMAGE_NT_OPTIONAL_HDR32_MAGIC: u16 = 0x10B;

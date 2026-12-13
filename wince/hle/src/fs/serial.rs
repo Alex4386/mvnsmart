@@ -1,5 +1,6 @@
-//! Serial ports. GPS ports read from one shared bounded ring; each open handle has its own cursor, so every handle
-//! sees every byte pushed after it opened. Other COM ports never receive data. Read timeouts follow COMMTIMEOUTS.
+//! Serial ports. A port that carries GPS data reads one named stream (a bounded ring per GPS output device, see
+//! crate::gps); each open handle has its own cursor, so every handle sees every byte pushed after it opened. Other
+//! ports never receive data. Read timeouts follow COMMTIMEOUTS.
 
 use super::constants::*;
 use crate::kernel::ThreadId;
@@ -48,7 +49,8 @@ impl GpsRing {
 
 pub struct SerialPort {
     pub name: String,
-    pub gps: bool,
+    /// The GPS stream this port reads (None = no data ever arrives).
+    pub stream: Option<String>,
     pub cursor: u64,
     pub dcb: [u8; DCB_SIZE],
     /// ReadIntervalTimeout, ReadTotalTimeoutMultiplier, ReadTotalTimeoutConstant, WriteTotalTimeoutMultiplier,
@@ -77,7 +79,8 @@ pub fn default_dcb() -> [u8; DCB_SIZE] {
 
 #[derive(Default)]
 pub struct Serial {
-    pub ring: GpsRing,
+    /// GPS streams by name.
+    pub streams: HashMap<String, GpsRing>,
     pub ports: HashMap<u32, SerialPort>,
     next_id: u32,
     /// Start time of a blocked ReadFile per thread (for the remaining timeout on spurious wakes).
@@ -87,13 +90,22 @@ pub struct Serial {
 }
 
 impl Serial {
-    pub fn open(&mut self, name: &str, gps: bool) -> u32 {
+    /// Appends bytes to a stream (created on first use).
+    pub fn push(&mut self, stream: &str, data: &[u8]) {
+        self.streams.entry(stream.to_string()).or_default().push(data);
+    }
+
+    fn ring(&self, p: &SerialPort) -> Option<&GpsRing> {
+        p.stream.as_ref().and_then(|s| self.streams.get(s))
+    }
+
+    pub fn open(&mut self, name: &str, stream: Option<String>) -> u32 {
         self.next_id = self.next_id.wrapping_add(1).max(1);
         let id = self.next_id;
         let port = SerialPort {
             name: name.to_string(),
-            gps,
-            cursor: self.ring.end(),
+            cursor: stream.as_ref().and_then(|s| self.streams.get(s)).map_or(0, GpsRing::end),
+            stream,
             dcb: default_dcb(),
             timeouts: [0; 5],
             mask: 0,
@@ -113,18 +125,16 @@ impl Serial {
     /// Bytes waiting for a port; None if the port is closed.
     pub fn available(&self, id: u32) -> Option<u64> {
         let p = self.ports.get(&id)?;
-        Some(if p.gps { self.ring.available(p.cursor) } else { 0 })
+        Some(self.ring(p).map_or(0, |r| r.available(p.cursor)))
     }
 
     /// The monitored receive events pending on a port: EV_RXCHAR when unread data is buffered, EV_RXFLAG when it
     /// contains the DCB's EvtChar. Returns 0 for a closed port.
     pub fn pending_events(&self, id: u32) -> u32 {
         let Some(p) = self.ports.get(&id) else { return 0 };
-        if !p.gps || self.ring.available(p.cursor) == 0 {
-            return 0;
-        }
+        let Some(ring) = self.ring(p).filter(|r| r.available(p.cursor) > 0) else { return 0 };
         let mut ev = p.mask & EV_RXCHAR;
-        if p.mask & EV_RXFLAG != 0 && self.ring.contains(p.cursor, p.dcb[DCB_OFF_EVTCHAR]) {
+        if p.mask & EV_RXFLAG != 0 && ring.contains(p.cursor, p.dcb[DCB_OFF_EVTCHAR]) {
             ev |= EV_RXFLAG;
         }
         ev
@@ -132,10 +142,8 @@ impl Serial {
 
     pub fn read(&mut self, id: u32, max: usize) -> Vec<u8> {
         let Some(p) = self.ports.get_mut(&id) else { return Vec::new() };
-        if !p.gps {
-            return Vec::new();
-        }
-        let (data, overrun) = self.ring.read(&mut p.cursor, max);
+        let Some(ring) = p.stream.as_ref().and_then(|s| self.streams.get(s)) else { return Vec::new() };
+        let (data, overrun) = ring.read(&mut p.cursor, max);
         if overrun {
             p.errors |= CE_RXOVER;
         }
@@ -144,7 +152,8 @@ impl Serial {
 
     /// PURGE_RXCLEAR: discard everything received so far.
     pub fn purge_rx(&mut self, id: u32) {
-        let end = self.ring.end();
+        let Some(p) = self.ports.get(&id) else { return };
+        let end = self.ring(p).map_or(p.cursor, GpsRing::end);
         if let Some(p) = self.ports.get_mut(&id) {
             p.cursor = end;
         }

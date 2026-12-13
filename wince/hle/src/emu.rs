@@ -4,7 +4,7 @@
 
 use crate::api::{self, ApiTable};
 use crate::platform::{LogLevel, Platform};
-use crate::{crt, fs, gwes, kernel, loader};
+use crate::{crt, fs, gps, gwes, kernel, loader};
 use wince_core::Core;
 
 /// Registry value to create before the program starts.
@@ -29,15 +29,15 @@ pub struct Config {
     pub screen_width: u32,
     pub screen_height: u32,
     pub registry_seed: Vec<RegSeed>,
-    /// COM port names that carry the GPS NMEA stream ("COM1:"...). Empty = every COMn:.
-    pub gps_ports: Vec<String>,
+    /// GPS outputs (serial devices and their protocols) and the GPSID API.
+    pub gps: gps::GpsConfig,
     /// Log every HLE call (slow).
     pub trace_api: bool,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Config { screen_width: 320, screen_height: 240, registry_seed: Vec::new(), gps_ports: Vec::new(), trace_api: false }
+        Config { screen_width: 320, screen_height: 240, registry_seed: Vec::new(), gps: gps::GpsConfig::default(), trace_api: false }
     }
 }
 
@@ -85,6 +85,7 @@ pub struct Emu {
     pub user: gwes::user::UserState,
     pub gdi: gwes::gdi::GdiState,
     pub crt: crt::CrtState,
+    pub gps: gps::GpsState,
 }
 
 impl Emu {
@@ -102,6 +103,7 @@ impl Emu {
             user: Default::default(),
             gdi: Default::default(),
             crt: Default::default(),
+            gps: Default::default(),
         };
         kernel::init(&mut emu);
         loader::init(&mut emu);
@@ -134,6 +136,7 @@ impl Emu {
     pub fn step(&mut self, budget_ms: f64) -> StepResult {
         let now = self.plat.now_ms();
         gwes::user::tick(self, now);
+        fs::audio_tick(self, now);
         let r = kernel::run_slice(self, budget_ms);
         gwes::gdi::present(self);
         r
@@ -143,16 +146,21 @@ impl Emu {
     pub fn next_wake_ms(&mut self) -> f64 {
         let k = kernel::next_wake_ms(self);
         let u = gwes::user::next_timer_ms(self);
-        k.min(u)
+        k.min(u).min(fs::audio_next_wake_ms(self))
     }
 
     pub fn input(&mut self, ev: InputEvent) {
         gwes::user::inject_input(self, ev);
     }
 
-    /// Appends NMEA bytes to the GPS serial stream.
+    /// Receiver bytes (e.g. recorded NMEA) delivered as is to every NMEA GPS output.
     pub fn push_gps(&mut self, data: &[u8]) {
-        fs::push_gps_data(self, data);
+        gps::push_raw(self, data);
+    }
+
+    /// This second's position fix (or `gps::Fix::none`): encoded for every GPS output and reported through GPSID.
+    pub fn set_gps_fix(&mut self, fix: gps::Fix) {
+        gps::set_fix(self, fix);
     }
 
     pub fn list_dir(&mut self, ce_path: &str) -> Option<Vec<DirEntry>> {

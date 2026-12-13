@@ -118,29 +118,44 @@ async function walkEntry(root: FileSystemDirectoryEntry, onProgress: ProgressFn)
 }
 
 /**
- * Collects every folder dropped onto the page. Must be called synchronously from the drop handler: DataTransfer items
- * are only readable during the event, so the handles/entries are taken before the first await.
- * Dropped plain files are reported in `ignored`.
+ * Collects every folder dropped onto the page, and returns plain files (e.g. archives) as File objects. Must be called
+ * synchronously from the drop handler: DataTransfer items are only readable during the event, so the handles/entries
+ * are taken before the first await.
  */
-export function collectFromDrop(dt: DataTransfer, onProgress: ProgressFn): Promise<{ folders: CollectedFolder[]; ignored: string[] }> {
+export function collectFromDrop(dt: DataTransfer, onProgress: ProgressFn): Promise<{ folders: CollectedFolder[]; files: File[] }> {
   const items = Array.from(dt.items).filter((i) => i.kind === 'file');
   const handlePromises = items.map((i) => (i as unknown as HandleItem).getAsFileSystemHandle?.() ?? null);
   const entries = items.map((i) => i.webkitGetAsEntry?.() ?? null);
+  const plain = items.map((i) => i.getAsFile());
   return (async () => {
     const folders: CollectedFolder[] = [];
-    const ignored: string[] = [];
+    const files: File[] = [];
     for (let i = 0; i < items.length; i++) {
       const hp = handlePromises[i];
       const handle = hp ? await hp.catch(() => null) : null;
       if (handle) {
         if (handle.kind === 'directory') folders.push(await walkHandle(handle, onProgress));
-        else ignored.push(handle.name);
+        else files.push(await handle.getFile());
         continue;
       }
       const entry = entries[i];
       if (entry?.isDirectory) folders.push(await walkEntry(entry as FileSystemDirectoryEntry, onProgress));
-      else ignored.push(entry?.name ?? items[i].getAsFile()?.name ?? '?');
+      else if (entry?.isFile) files.push(await entryFile(entry as FileSystemFileEntry));
+      else if (plain[i]) files.push(plain[i]!);
     }
-    return { folders, ignored };
+    return { folders, files };
   })();
+}
+
+/** iOS/iPadOS browsers (all WebKit) expose webkitdirectory but only let the user pick files. */
+function isAppleMobile(): boolean {
+  const nav = globalThis.navigator;
+  if (!nav) return false;
+  return /iPhone|iPad|iPod/.test(nav.userAgent) || (/Macintosh/.test(nav.userAgent) && nav.maxTouchPoints > 1);
+}
+
+/** Whether a whole folder can be chosen here (otherwise archives are the way to bring files in). */
+export function canPickFolder(): boolean {
+  if (hasDirectoryPicker()) return true;
+  return typeof HTMLInputElement !== 'undefined' && 'webkitdirectory' in HTMLInputElement.prototype && !isAppleMobile();
 }

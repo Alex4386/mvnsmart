@@ -1,112 +1,135 @@
-/** Desktop dialogs: Run, arguments prompt, program exit/crash report, emulator start error. */
-import { useEffect, useRef, useState } from 'preact/hooks';
+/** Dialogs: command line / arguments prompt, archive URL prompt, program exit or crash report. */
+import { Check, Copy, OctagonX, Info } from 'lucide-react';
+import { useEffect, useState, type ReactNode } from 'react';
+import { Button } from '@/components/ui/button';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { ScrollArea } from '@/components/ui/scroll-area';
 import type { ExitReport } from '../controller';
 import { formatRegisters } from '../screen';
-import { CeButton, CeWindow } from './ce';
 
-function centered(w: number, h: number, sw: number, sh: number) {
-  return { width: Math.min(w, sw - 8), height: Math.min(h, sh - 8), left: Math.max(4, (sw - w) / 2), top: Math.max(4, (sh - h) / 2) };
-}
-
-/** Command-line prompt: "Run" from the Start menu (whole command line) or the arguments of a known exe. */
-export function RunDialog(props: {
+interface PromptProps {
+  open: boolean;
   title: string;
+  description: ReactNode;
   label: string;
   initial: string;
-  screenW: number;
-  screenH: number;
+  placeholder?: string;
+  okLabel?: string;
+  /** Returns an error to show instead of closing, or null. */
+  validate?: (text: string) => string | null;
   onOk: (text: string) => void;
-  onCancel: () => void;
-}) {
-  const [text, setText] = useState(props.initial);
-  const input = useRef<HTMLInputElement>(null);
-  useEffect(() => input.current?.focus(), []);
+  onOpenChange: (open: boolean) => void;
+}
+
+/** A one-line text prompt (Run, arguments, URL). */
+export function PromptDialog(p: PromptProps) {
+  const [text, setText] = useState(p.initial);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    if (p.open) {
+      setText(p.initial);
+      setError(null);
+    }
+  }, [p.open, p.initial]);
   return (
-    <CeWindow title={props.title} onClose={props.onCancel} style={{ ...centered(300, 104, props.screenW, props.screenH), zIndex: 50 }}>
-      <form
-        class="flex flex-1 flex-col gap-2 p-2"
-        onSubmit={(e) => {
-          e.preventDefault();
-          props.onOk(text);
-        }}
-        onKeyDown={(e) => e.key === 'Escape' && props.onCancel()}
-      >
-        <label class="flex flex-col gap-1">
-          <span>{props.label}</span>
-          <input ref={input} class="ce-input" value={text} onInput={(e) => setText((e.target as HTMLInputElement).value)} />
-        </label>
-        <div class="flex justify-end gap-2">
-          <CeButton type="submit" class="w-[70px]">
-            OK
-          </CeButton>
-          <CeButton class="w-[70px]" onClick={props.onCancel}>
-            Cancel
-          </CeButton>
-        </div>
-      </form>
-    </CeWindow>
+    <Dialog open={p.open} onOpenChange={p.onOpenChange}>
+      <DialogContent className="sm:max-w-md">
+        <form
+          className="flex flex-col gap-4"
+          onSubmit={(e) => {
+            e.preventDefault();
+            const err = p.validate?.(text) ?? null;
+            setError(err);
+            if (err) return;
+            p.onOk(text);
+            p.onOpenChange(false);
+          }}
+        >
+          <DialogHeader>
+            <DialogTitle>{p.title}</DialogTitle>
+            <DialogDescription>{p.description}</DialogDescription>
+          </DialogHeader>
+          <div className="flex flex-col gap-2">
+            <Label htmlFor="prompt-input">{p.label}</Label>
+            <Input
+              id="prompt-input"
+              autoFocus
+              value={text}
+              placeholder={p.placeholder}
+              aria-invalid={error !== null}
+              aria-describedby={error ? 'prompt-error' : undefined}
+              onChange={(e) => setText(e.target.value)}
+              className="font-mono"
+            />
+            {error && (
+              <p id="prompt-error" className="text-xs text-destructive">
+                {error}
+              </p>
+            )}
+          </div>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => p.onOpenChange(false)}>
+              Cancel
+            </Button>
+            <Button type="submit">{p.okLabel ?? 'OK'}</Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
   );
 }
 
+const hex = (n: number) => `0x${(n >>> 0).toString(16).padStart(8, '0')}`;
+
 /** Why the program ended; with registers and backtrace for a crash. */
-export function ExitDialog({ report, screenW, screenH, onClose }: { report: ExitReport; screenW: number; screenH: number; onClose: () => void }) {
-  const ok = useRef<HTMLButtonElement>(null);
-  useEffect(() => ok.current?.focus(), []);
+export function ExitDialog({ report, onClose }: { report: ExitReport | null; onClose: () => void }) {
+  const [copied, setCopied] = useState(false);
+  if (!report) return null;
   const crashed = report.state === 'crashed';
   const c = report.crash;
   const regs = c ? formatRegisters(c.regs) : [];
-  const text = [
-    `${report.exe || 'The program'} ${crashed ? 'crashed' : 'exited'}.`,
-    report.detail,
-    c ? `Reason: ${c.reason}` : '',
-    c ? `PC: 0x${(c.pc >>> 0).toString(16).padStart(8, '0')}` : '',
-    regs.length ? `\nRegisters:\n${regs.join('\n')}` : '',
-    c?.backtrace.length ? `\nBacktrace:\n${c.backtrace.join('\n')}` : '',
-  ]
-    .filter(Boolean)
-    .join('\n');
+  const details = c ? `PC ${hex(c.pc)}\n\n${regs.join('\n')}${c.backtrace.length ? `\n\nBacktrace:\n${c.backtrace.join('\n')}` : ''}` : '';
+  const summary = `${report.exe || 'The program'} ${crashed ? 'crashed' : 'exited'}.${report.detail ? ` ${report.detail}` : ''}${c ? ` ${c.reason}` : ''}`;
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(`${summary}\n\n${details}`);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    } catch {
+      setCopied(false);
+    }
+  };
   return (
-    <CeWindow
-      title={crashed ? 'Application Error' : 'Program Exited'}
-      role="alertdialog"
-      onClose={onClose}
-      style={{ ...centered(crashed ? 440 : 280, crashed ? 250 : 110, screenW, screenH), zIndex: 60 }}
-    >
-      <div class="flex min-h-0 flex-1 flex-col gap-1 p-2" onKeyDown={(e) => e.key === 'Escape' && onClose()}>
-        <div class="flex items-start gap-2">
-          <span aria-hidden="true" class={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full font-bold text-white ${crashed ? 'bg-red-700' : 'bg-blue-800'}`}>
-            {crashed ? '✕' : 'i'}
-          </span>
-          <p class="min-w-0 break-words">
-            <strong>{report.exe || 'The program'}</strong> {crashed ? 'crashed' : 'exited'}.{report.detail ? ` ${report.detail}` : ''}
-            {c ? ` ${c.reason}` : ''}
-          </p>
-        </div>
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className={crashed ? 'sm:max-w-2xl' : 'sm:max-w-md'}>
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2">
+            {crashed ? <OctagonX className="size-5 text-destructive" /> : <Info className="size-5 text-info" />}
+            {crashed ? 'Application error' : 'Program exited'}
+          </DialogTitle>
+          <DialogDescription className="break-words">{summary}</DialogDescription>
+        </DialogHeader>
         {c && (
-          <pre class="ce-sunken min-h-0 flex-1 overflow-auto bg-white p-1 font-mono text-[10px] leading-tight" aria-label="Crash details">
-            {`PC ${'0x' + (c.pc >>> 0).toString(16).padStart(8, '0')}\n\n${regs.join('\n')}${c.backtrace.length ? `\n\nBacktrace:\n${c.backtrace.join('\n')}` : ''}`}
-          </pre>
+          <ScrollArea className="max-h-[50vh] rounded-md border bg-muted/40">
+            <pre aria-label="Crash details" className="p-3 font-mono text-xs leading-snug select-text">
+              {details}
+            </pre>
+          </ScrollArea>
         )}
-        <div class="flex justify-end gap-2">
-          {c && <CeButton onClick={() => void navigator.clipboard?.writeText(text)}>Copy</CeButton>}
-          <button ref={ok} type="button" class="ce-btn w-[70px]" onClick={onClose}>
+        <DialogFooter>
+          {c && (
+            <Button variant="outline" onClick={() => void copy()}>
+              {copied ? <Check /> : <Copy />}
+              {copied ? 'Copied' : 'Copy'}
+            </Button>
+          )}
+          <Button autoFocus onClick={onClose}>
             OK
-          </button>
-        </div>
-      </div>
-    </CeWindow>
-  );
-}
-
-export function InitErrorDialog({ message, screenW, screenH }: { message: string; screenW: number; screenH: number }) {
-  return (
-    <CeWindow title="Emulator unavailable" role="alertdialog" style={{ ...centered(360, 120, screenW, screenH), zIndex: 70 }}>
-      <div class="flex flex-1 items-start gap-2 p-2">
-        <span aria-hidden="true" class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-red-700 font-bold text-white">
-          ✕
-        </span>
-        <p class="min-w-0 break-words select-text">{message}</p>
-      </div>
-    </CeWindow>
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }

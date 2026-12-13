@@ -1,201 +1,267 @@
-/** The shell: toolbar, the device with its screen, side panels, folder mounting and drag & drop. */
-import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { LOG_SOURCE_SHELL, ZOOM_OPTIONS, type ZoomOption } from './constants';
-import { ShellController } from './controller';
-import { collectFromDrop, collectFromFileList, hasDirectoryPicker, pickFolderWithPicker, type CollectedFolder } from './mount';
-import { zoomScale } from './screen';
-import { useShell } from './ui/ce';
-import { Device } from './ui/Device';
+/** The shell: menu bar, the device screen, the side panels (files, log, GPS, settings, stats) and dialogs. */
+import { Archive, FolderOpen, Globe, HardDriveUpload } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Button } from '@/components/ui/button';
+import { Toaster } from '@/components/ui/sonner';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { TooltipProvider } from '@/components/ui/tooltip';
+import { cn } from '@/lib/utils';
+import { CE_ROOT } from './constants';
+import type { ShellController } from './controller';
+import { canPickFolder } from './mount';
+import { splitCommandLine } from './mount-paths';
+import { ExitDialog, PromptDialog } from './ui/Dialogs';
+import { FilesPanel } from './ui/FilesPanel';
 import { GpsPanel } from './ui/GpsPanel';
+import { useShell } from './ui/hooks';
 import { LogPanel } from './ui/LogPanel';
+import { FULLSCREEN_SHORTCUT, MenuBar, PANELS, type PanelTab } from './ui/MenuBar';
+import { ProfilesDialog, SaveProfileDialog } from './ui/ProfileDialogs';
 import { SettingsPanel } from './ui/SettingsPanel';
+import { Stage } from './ui/Stage';
 import { StatsPanel } from './ui/StatsPanel';
+import { useFullscreen } from './ui/use-fullscreen';
+import { ARCHIVE_ACCEPT, useMount, type FoundProfile } from './ui/use-mount';
+import { PROFILE_ACCEPT, useProfiles } from './ui/use-profiles';
 
-type Panel = 'log' | 'gps' | 'settings' | 'stats';
-const PANELS: Array<{ id: Panel; label: string }> = [
-  { id: 'log', label: 'Log' },
-  { id: 'gps', label: 'GPS' },
-  { id: 'settings', label: 'Settings' },
-  { id: 'stats', label: 'Stats' },
-];
-/** Bezel padding and footer around the screen, in CSS pixels (for 'fit'). */
-const BEZEL_W = 40;
-const BEZEL_H = 76;
+type Prompt = { kind: 'run' } | { kind: 'args'; exe: string } | { kind: 'url' } | null;
 
-export function App() {
-  const ctrl = useMemo(() => new ShellController(), []);
-  useEffect(() => () => ctrl.dispose(), [ctrl]);
+function isHttpUrl(text: string): boolean {
+  try {
+    const u = new URL(text.trim(), location.href);
+    return u.protocol === 'http:' || u.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+/** `ctrl` lives as long as the page: the canvas can be transferred to its worker only once. */
+export function App({ ctrl }: { ctrl: ShellController }) {
   const state = useShell(ctrl);
-  const [panel, setPanel] = useState<Panel>('log');
-  const [progress, setProgress] = useState<string | null>(null);
-  const [dragging, setDragging] = useState(false);
-  const fileInput = useRef<HTMLInputElement>(null);
-  const area = useRef<HTMLDivElement>(null);
-  const [avail, setAvail] = useState({ w: 800, h: 600 });
+  // useMount reports profiles found in mounts; useProfiles (which needs useMount) handles them.
+  const found = useRef<(f: FoundProfile) => void>(() => {});
+  const mount = useMount(
+    ctrl,
+    useCallback((f: FoundProfile) => found.current(f), []),
+  );
+  const profiles = useProfiles(ctrl, mount);
+  found.current = profiles.onFound;
+  const fullscreen = useFullscreen();
+  const [tab, setTab] = useState<PanelTab>('files');
+  const [panelsOpen, setPanelsOpen] = useState(true);
+  const [path, setPath] = useState(CE_ROOT);
+  const [prompt, setPrompt] = useState<Prompt>(null);
+  const [saveMode, setSaveMode] = useState<'save' | 'export' | null>(null);
+  const [manageOpen, setManageOpen] = useState(false);
+  const immersive = fullscreen.active;
 
+  // A fresh mount is where the user wants to look next.
+  const lastMount = state.mounts.at(-1)?.cePath;
   useEffect(() => {
-    const el = area.current;
-    if (!el) return;
-    const ro = new ResizeObserver(() => setAvail({ w: el.clientWidth - BEZEL_W, h: el.clientHeight - BEZEL_H }));
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
+    if (lastMount) setPath(lastMount);
+  }, [lastMount]);
 
-  const scale = zoomScale(state.settings.zoom, state.screen.width, state.screen.height, avail.w, avail.h);
-
-  const mountCollected = (f: CollectedFolder | null) => {
-    setProgress(null);
-    if (!f) return;
-    if (f.files.length === 0 && f.dirs.length === 0) {
-      ctrl.log('warn', LOG_SOURCE_SHELL, `"${f.name}" is empty; nothing mounted`);
-      return;
-    }
-    ctrl.mountFolder(f);
-  };
-  const onProgress = (n: number, current: string) => setProgress(`Reading folder... ${n} files${current ? ` (${current})` : ''}`);
-  const fail = (e: unknown) => {
-    setProgress(null);
-    ctrl.log('error', LOG_SOURCE_SHELL, `Cannot read the folder: ${(e as Error).message ?? e}`);
-  };
-
-  const mountFolder = () => {
-    if (hasDirectoryPicker()) {
-      setProgress('Choose a folder...');
-      pickFolderWithPicker(onProgress).then(mountCollected, fail);
-    } else {
-      fileInput.current?.click();
-    }
-  };
-
-  // Drag & drop of folders anywhere on the page.
+  // Full screen on F11 (instead of the browser's own, which hides nothing of the page).
+  const { toggle } = fullscreen;
+  const screenSize = state.screen;
   useEffect(() => {
-    let depth = 0;
-    const hasFiles = (e: DragEvent) => !!e.dataTransfer && Array.from(e.dataTransfer.types).includes('Files');
-    const enter = (e: DragEvent) => {
-      if (!hasFiles(e)) return;
-      depth++;
-      setDragging(true);
-    };
-    const leave = () => {
-      depth = Math.max(0, depth - 1);
-      if (depth === 0) setDragging(false);
-    };
-    const over = (e: DragEvent) => {
-      if (!hasFiles(e)) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== FULLSCREEN_SHORTCUT || e.repeat) return;
       e.preventDefault();
-      e.dataTransfer!.dropEffect = 'copy';
+      e.stopPropagation();
+      toggle(screenSize);
     };
-    const drop = (e: DragEvent) => {
-      if (!hasFiles(e)) return;
-      e.preventDefault();
-      depth = 0;
-      setDragging(false);
-      setProgress('Reading dropped folder...');
-      collectFromDrop(e.dataTransfer!, onProgress).then(({ folders, ignored }) => {
-        setProgress(null);
-        if (ignored.length) ctrl.log('warn', LOG_SOURCE_SHELL, `Only folders can be mounted; ignored ${ignored.join(', ')}`);
-        for (const f of folders) mountCollected(f);
-      }, fail);
-    };
-    window.addEventListener('dragenter', enter);
-    window.addEventListener('dragleave', leave);
-    window.addEventListener('dragover', over);
-    window.addEventListener('drop', drop);
-    return () => {
-      window.removeEventListener('dragenter', enter);
-      window.removeEventListener('dragleave', leave);
-      window.removeEventListener('dragover', over);
-      window.removeEventListener('drop', drop);
-    };
-  }, [ctrl]);
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [toggle, screenSize]);
+
+  const showPanel = (t: PanelTab) => {
+    setTab(t);
+    setPanelsOpen(true);
+  };
 
   return (
-    <div class="flex h-full flex-col">
-      <header class="flex flex-wrap items-center gap-2 border-b border-neutral-800 bg-[#16191d] px-3 py-2 text-sm">
-        <h1 class="mr-2 font-bold tracking-wide">wince</h1>
-        <button type="button" class="panel-btn" onClick={mountFolder} disabled={progress !== null}>
-          Mount folder...
-        </button>
-        <input
-          ref={fileInput}
-          type="file"
-          class="hidden"
-          aria-hidden="true"
-          tabIndex={-1}
-          // Preact sets this as the boolean DOM property, so "" would turn it off.
-          // @ts-expect-error webkitdirectory is not in the JSX types
-          webkitdirectory={true}
-          multiple
-          onChange={(e) => {
-            const input = e.target as HTMLInputElement;
-            if (input.files) mountCollected(collectFromFileList(input.files));
-            input.value = '';
-          }}
-        />
-        <label class="flex items-center gap-1">
-          Zoom
-          <select
-            class="panel-input"
-            value={state.settings.zoom}
-            onChange={(e) => ctrl.updateSettings({ zoom: (e.target as HTMLSelectElement).value as ZoomOption })}
-          >
-            {ZOOM_OPTIONS.map((z) => (
-              <option key={z} value={z}>
-                {z === 'fit' ? 'Fit' : `${z}x`}
-              </option>
-            ))}
-          </select>
-        </label>
-        {progress && (
-          <span role="status" class="truncate text-xs text-neutral-400">
-            {progress}
-          </span>
-        )}
-        <span class="flex-1" />
-        {state.phase === 'error' && (
-          <span role="alert" class="text-xs text-red-400">
-            {state.initError}
-          </span>
-        )}
-      </header>
-
-      <main class="flex min-h-0 flex-1 flex-col lg:flex-row">
-        <div ref={area} class="flex min-h-[320px] min-w-0 flex-1 overflow-auto p-4">
-          <div class="m-auto">
-            <Device ctrl={ctrl} scale={scale} onMountFolder={mountFolder} onOpenPanel={(p) => setPanel(p)} />
-          </div>
+    <TooltipProvider>
+      <div className="flex h-dvh flex-col">
+        <div className={cn(immersive && 'hidden')}>
+          <MenuBar
+            ctrl={ctrl}
+            mount={mount}
+            profiles={profiles}
+            fullscreen={fullscreen}
+            panelsOpen={panelsOpen}
+            onPanelsOpen={setPanelsOpen}
+            onPanel={showPanel}
+            onPrompt={(kind) => setPrompt({ kind })}
+            onSaveProfile={setSaveMode}
+            onManageProfiles={() => setManageOpen(true)}
+          />
         </div>
-        <aside class="flex min-h-[260px] flex-col border-neutral-800 bg-[#16191d] lg:w-[440px] lg:border-l" aria-label="Panels">
-          <div role="tablist" aria-label="Panels" class="flex border-b border-neutral-800">
-            {PANELS.map((p) => (
-              <button
-                key={p.id}
-                type="button"
-                role="tab"
-                id={`tab-${p.id}`}
-                aria-selected={panel === p.id}
-                aria-controls={`panel-${p.id}`}
-                class={`px-4 py-2 text-sm focus-visible:outline-2 focus-visible:outline-blue-500 ${panel === p.id ? 'border-b-2 border-blue-500 text-white' : 'text-neutral-400 hover:text-neutral-200'}`}
-                onClick={() => setPanel(p.id)}
-              >
-                {p.label}
-              </button>
-            ))}
-          </div>
-          <div role="tabpanel" id={`panel-${panel}`} aria-labelledby={`tab-${panel}`} class="min-h-0 flex-1 overflow-auto p-3">
-            {panel === 'log' && <LogPanel store={ctrl.logs} />}
-            {panel === 'gps' && <GpsPanel ctrl={ctrl} />}
-            {panel === 'settings' && <SettingsPanel ctrl={ctrl} />}
-            {panel === 'stats' && <StatsPanel ctrl={ctrl} />}
-          </div>
-        </aside>
-      </main>
 
-      {dragging && (
-        <div class="pointer-events-none fixed inset-0 z-50 flex items-center justify-center bg-blue-950/60 text-lg text-white" aria-hidden="true">
-          Drop a folder to mount it at the next storage card
+        {state.phase === 'error' && (
+          <div role="alert" className="border-b bg-destructive/10 px-3 py-2 text-sm text-destructive">
+            The emulator could not start: {state.initError}
+          </div>
+        )}
+
+        <main className="flex min-h-0 flex-1 flex-col overflow-auto lg:flex-row lg:overflow-hidden">
+          <Stage
+            ctrl={ctrl}
+            immersive={immersive}
+            onExitImmersive={fullscreen.exit}
+            expand={!panelsOpen}
+            emptyActions={
+              <div className="flex flex-wrap justify-center gap-2">
+                {canPickFolder() && (
+                  <Button size="sm" variant="secondary" disabled={mount.busy} onClick={mount.pickFolder}>
+                    <FolderOpen />
+                    Folder
+                  </Button>
+                )}
+                <Button size="sm" variant="secondary" disabled={mount.busy} onClick={mount.pickArchive}>
+                  <Archive />
+                  Archive
+                </Button>
+                <Button size="sm" variant="secondary" disabled={mount.busy} onClick={() => setPrompt({ kind: 'url' })}>
+                  <Globe />
+                  URL
+                </Button>
+              </div>
+            }
+          />
+          <aside
+            aria-label="Panels"
+            className={cn(
+              'flex min-h-[420px] flex-1 flex-col border-t lg:flex-none lg:min-h-0 lg:w-[440px] lg:border-t-0 lg:border-l',
+              (immersive || !panelsOpen) && 'hidden',
+            )}
+          >
+            <Tabs value={tab} onValueChange={(v) => setTab(v as PanelTab)} className="flex min-h-0 flex-1 flex-col gap-0">
+              <TabsList variant="line" className="w-full justify-start border-b px-2">
+                {PANELS.map(({ id, label, icon: Icon }) => (
+                  <TabsTrigger key={id} value={id}>
+                    <Icon />
+                    {label}
+                  </TabsTrigger>
+                ))}
+              </TabsList>
+              <TabsContent value="files" className="min-h-0 flex-1 p-3">
+                <FilesPanel
+                  ctrl={ctrl}
+                  path={path}
+                  onPath={setPath}
+                  onRunWithArgs={(exe) => setPrompt({ kind: 'args', exe })}
+                  onRunCommand={() => setPrompt({ kind: 'run' })}
+                />
+              </TabsContent>
+              <TabsContent value="log" className="min-h-0 flex-1 p-3">
+                <LogPanel store={ctrl.logs} />
+              </TabsContent>
+              <TabsContent value="gps" className="min-h-0 flex-1 overflow-auto p-3">
+                <GpsPanel ctrl={ctrl} />
+              </TabsContent>
+              <TabsContent value="settings" className="min-h-0 flex-1 overflow-auto p-3">
+                <SettingsPanel ctrl={ctrl} />
+              </TabsContent>
+              <TabsContent value="stats" className="min-h-0 flex-1 overflow-auto p-3">
+                <StatsPanel ctrl={ctrl} />
+              </TabsContent>
+            </Tabs>
+          </aside>
+        </main>
+      </div>
+
+      <input
+        ref={mount.folderInput}
+        type="file"
+        className="hidden"
+        aria-hidden="true"
+        tabIndex={-1}
+        // React passes unknown lowercase attributes through as-is; "" turns it on.
+        {...{ webkitdirectory: '' }}
+        multiple
+        onChange={(e) => {
+          mount.onFolderInput(e.target.files);
+          e.target.value = '';
+        }}
+      />
+      <input
+        ref={mount.archiveInput}
+        type="file"
+        className="hidden"
+        aria-hidden="true"
+        tabIndex={-1}
+        accept={ARCHIVE_ACCEPT}
+        multiple
+        onChange={(e) => {
+          mount.onArchiveInput(e.target.files);
+          e.target.value = '';
+        }}
+      />
+
+      <PromptDialog
+        open={prompt?.kind === 'run'}
+        title="Run"
+        description="Type the path of a program and its arguments."
+        label="Command line"
+        initial={state.mounts[0] ? `"${state.mounts[0].cePath}\\"` : ''}
+        okLabel="Run"
+        validate={(t) => (splitCommandLine(t).exe ? null : 'Enter a program path')}
+        onOk={(t) => {
+          const { exe, args } = splitCommandLine(t);
+          ctrl.run(exe, args);
+        }}
+        onOpenChange={(o) => !o && setPrompt(null)}
+      />
+      <PromptDialog
+        open={prompt?.kind === 'args'}
+        title="Run with arguments"
+        description={<span className="font-mono">{prompt?.kind === 'args' ? prompt.exe : ''}</span>}
+        label="Arguments"
+        initial=""
+        okLabel="Run"
+        onOk={(t) => prompt?.kind === 'args' && ctrl.run(prompt.exe, t)}
+        onOpenChange={(o) => !o && setPrompt(null)}
+      />
+      <PromptDialog
+        open={prompt?.kind === 'url'}
+        title="Mount an archive from a URL"
+        description="A zip is read on demand with HTTP range requests; a 7z is downloaded first. The server must allow CORS."
+        label="URL"
+        placeholder="https://example.com/storage.zip"
+        initial=""
+        okLabel="Mount"
+        validate={(t) => (isHttpUrl(t) ? null : 'Enter an http(s) URL')}
+        onOk={(t) => mount.mountUrl(new URL(t.trim(), location.href).href)}
+        onOpenChange={(o) => !o && setPrompt(null)}
+      />
+      <input
+        ref={profiles.importInput}
+        type="file"
+        className="hidden"
+        aria-hidden="true"
+        tabIndex={-1}
+        accept={PROFILE_ACCEPT}
+        multiple
+        onChange={(e) => {
+          profiles.onImportInput(e.target.files);
+          e.target.value = '';
+        }}
+      />
+      <SaveProfileDialog ctrl={ctrl} mode={saveMode} profiles={profiles} onOpenChange={(o) => !o && setSaveMode(null)} />
+      <ProfilesDialog ctrl={ctrl} open={manageOpen} profiles={profiles} onOpenChange={setManageOpen} />
+      <ExitDialog report={state.lastExit} onClose={() => ctrl.dismissExit()} />
+
+      {mount.dragging && (
+        <div className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center bg-background/80 backdrop-blur-sm" aria-hidden="true">
+          <div className="flex flex-col items-center gap-2 rounded-xl border-2 border-dashed px-10 py-8 text-center">
+            <HardDriveUpload className="size-8 text-muted-foreground" />
+            <p className="text-sm font-medium">Drop a folder or a zip/7z archive</p>
+            <p className="text-xs text-muted-foreground">It is mounted at the next storage card</p>
+          </div>
         </div>
       )}
-    </div>
+      <Toaster position="bottom-right" />
+    </TooltipProvider>
   );
 }

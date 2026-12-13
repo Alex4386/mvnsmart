@@ -55,6 +55,11 @@ export const MAX_LOG_LINES = 5000;
 export const LOG_SOURCE_SHELL = 'shell';
 
 export const SETTINGS_STORAGE_KEY = 'wince.shell.settings.v1';
+export const PROFILES_STORAGE_KEY = 'wince.shell.profiles.v1';
+/** A profile at the root of a mounted folder or archive is offered for applying (the runner's name for it). */
+export const PROFILE_FILE_NAME = 'wince-profile.json';
+/** Profiles larger than this are not read from a mount. */
+export const MAX_PROFILE_BYTES = 1024 * 1024;
 
 /** Screen resolutions offered in Settings. */
 export const RESOLUTION_PRESETS: ReadonlyArray<{ id: string; label: string; width: number; height: number }> = [
@@ -69,6 +74,15 @@ export const MAX_SCREEN_DIM = 2048;
 
 /** COM ports offered for GPS in Settings (CE device names carry the colon). */
 export const COM_PORTS = ['COM1:', 'COM2:', 'COM3:', 'COM4:', 'COM5:', 'COM6:', 'COM7:', 'COM8:', 'COM9:'];
+/** Device names offered for GPS outputs (any "XXXn:" stream-driver name is accepted). */
+export const GPS_DEVICE_SUGGESTIONS = [...COM_PORTS, 'GPD0:'];
+export const GPS_PROTOCOLS = ['nmea', 'sirf', 'ubx'] as const;
+export const GPS_PROTOCOL_LABELS: Record<(typeof GPS_PROTOCOLS)[number], string> = {
+  nmea: 'NMEA 0183',
+  sirf: 'SiRF binary',
+  ubx: 'u-blox UBX',
+};
+export const NMEA_SENTENCES = ['RMC', 'GGA', 'GSA', 'GSV', 'VTG'] as const;
 
 export const REGISTRY_HIVES = ['HKEY_LOCAL_MACHINE', 'HKEY_CURRENT_USER', 'HKEY_CLASSES_ROOT', 'HKEY_USERS'];
 export const REG_TYPES = ['REG_SZ', 'REG_DWORD', 'REG_BINARY', 'REG_MULTI_SZ'] as const;
@@ -76,9 +90,11 @@ export const U32_MAX = 0xffffffff;
 
 /** CE waveOutSetVolume: low word = left channel, high word = right channel, 0xFFFF = full. */
 export const WAVE_VOLUME_CHANNEL_MAX = 0xffff;
+/** Lowest sample rate AudioContext.createBuffer must accept; slower waveOut streams are repeated up to it. */
+export const WAVE_MIN_RATE = 3000;
+/** How far ahead a waveOut stream starts after an underrun, so the following buffers join without gaps. */
+export const WAVE_START_LEAD_S = 0.05;
 
 export const ZOOM_OPTIONS = ['1', '2', '3', 'fit'] as const;
 export type ZoomOption = (typeof ZOOM_OPTIONS)[number];
 
-/** Taskbar height on the imitated CE desktop, in screen pixels. */
-export const TASKBAR_HEIGHT = 26;

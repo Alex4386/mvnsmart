@@ -143,6 +143,18 @@ pub trait Platform {
     /// CE waveOut volume: low word left, high word right, 0..=0xFFFF each.
     fn audio_volume(&mut self, volume: u32);
 
+    // ── Streamed audio (waveOut) ──
+    // A stream plays interleaved signed 16-bit little-endian PCM, `channels` (1 or 2) at `rate` Hz. The emulator keeps
+    // time itself (a buffer counts as played once its duration has passed), so the host only has to play what it is
+    // given back to back. The defaults play nothing.
+    /// Opens stream `id`.
+    fn wave_open(&mut self, _id: u32, _channels: u32, _rate: u32) {}
+    /// Appends samples, to start right after what the stream was given before (or at once, if it ran dry).
+    fn wave_write(&mut self, _id: u32, _pcm: &[u8]) {}
+    /// Drops everything the stream has queued or is playing (pause, reset, break loop).
+    fn wave_reset(&mut self, _id: u32) {}
+    fn wave_close(&mut self, _id: u32) {}
+
     // ── Text ──
     fn font_metrics(&mut self, font: &FontSpec) -> FontMetrics;
     /// Rasterises one character. None if the host cannot draw it (the caller draws a box).

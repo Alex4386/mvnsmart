@@ -1,30 +1,47 @@
 /** GPS: source selection (browser / simulator / off), simulator controls and the live fix and NMEA. */
-import { useEffect, useState } from 'preact/hooks';
+import { MapPin, Pause, Play, RotateCcw } from 'lucide-react';
+import { useState, type ReactNode } from 'react';
+import { Badge } from '@/components/reui/badge';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { Switch } from '@/components/ui/switch';
+import { Textarea } from '@/components/ui/textarea';
+import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { MS_TO_KMH } from '../../gps/constants';
 import type { GpsMode, GpsStatus } from '../../gps/controller';
 import { parseWaypoints } from '../../gps/geo';
 import type { ShellController } from '../controller';
-import { useShell } from './ce';
+import { useGpsStatus, useShell } from './hooks';
 
 const MODES: Array<{ id: GpsMode; label: string }> = [
   { id: 'off', label: 'Off' },
-  { id: 'browser', label: 'Browser location' },
+  { id: 'browser', label: 'Browser' },
   { id: 'sim', label: 'Simulator' },
 ];
 
-function Field({ label, children }: { label: string; children: preact.ComponentChildren }) {
+function Field({ id, label, children }: { id: string; label: string; children: ReactNode }) {
   return (
-    <label class="flex flex-col gap-1 text-xs text-neutral-400">
-      {label}
+    <div className="flex flex-col gap-1">
+      <Label htmlFor={id} className="text-xs text-muted-foreground">
+        {label}
+      </Label>
       {children}
-    </label>
+    </div>
   );
+}
+
+/** A short label and badge variant for the GPS state (also used in the top bar). */
+export function gpsBadge(s: GpsStatus): { variant: 'secondary' | 'destructive-light' | 'warning-light' | 'success-light'; text: string } {
+  if (s.mode === 'off') return { variant: 'secondary', text: 'GPS off' };
+  if (s.error && !s.fix) return { variant: 'destructive-light', text: 'GPS error' };
+  if (!s.fix) return { variant: 'warning-light', text: 'GPS searching' };
+  return { variant: 'success-light', text: s.mode === 'sim' ? 'GPS sim' : 'GPS fix' };
 }
 
 export function GpsPanel({ ctrl }: { ctrl: ShellController }) {
   const { settings } = useShell(ctrl);
-  const [st, setSt] = useState<GpsStatus>(() => ctrl.gps.status());
-  useEffect(() => ctrl.gps.subscribe(setSt), [ctrl]);
+  const st = useGpsStatus(ctrl);
   const [lat, setLat] = useState(String(settings.simLat));
   const [lon, setLon] = useState(String(settings.simLon));
   const wp = parseWaypoints(settings.waypointsText);
@@ -32,7 +49,7 @@ export function GpsPanel({ ctrl }: { ctrl: ShellController }) {
   const lonN = Number(lon);
   const posValid = lat.trim() !== '' && lon.trim() !== '' && latN >= -90 && latN <= 90 && lonN >= -180 && lonN <= 180;
   const sim = st.sim;
-  const now = () => Date.now();
+  const badge = gpsBadge(st);
 
   const setPosition = () => {
     if (!posValid) return;
@@ -42,40 +59,49 @@ export function GpsPanel({ ctrl }: { ctrl: ShellController }) {
   };
   const startRoute = () => {
     if (wp.points.length === 0 || wp.errors.length) return;
-    ctrl.gps.sim.startRoute(wp.points, settings.speedKmh, settings.loopRoute, now());
+    ctrl.gps.sim.startRoute(wp.points, settings.speedKmh, settings.loopRoute, Date.now());
     ctrl.gps.simChanged();
   };
 
   return (
-    <div class="flex flex-col gap-3 text-sm">
-      <fieldset class="flex flex-wrap gap-3">
-        <legend class="mb-1 text-xs text-neutral-400">Source</legend>
-        {MODES.map((m) => (
-          <label key={m.id} class="flex items-center gap-1">
-            <input type="radio" name="gps-mode" checked={settings.gpsMode === m.id} onChange={() => ctrl.updateSettings({ gpsMode: m.id })} />
-            {m.label}
-          </label>
-        ))}
-      </fieldset>
+    <div className="flex flex-col gap-4 text-sm">
+      <div className="flex items-center gap-2">
+        <ToggleGroup
+          type="single"
+          variant="outline"
+          size="sm"
+          value={settings.gpsMode}
+          onValueChange={(v) => v && ctrl.updateSettings({ gpsMode: v as GpsMode })}
+          aria-label="GPS source"
+        >
+          {MODES.map((m) => (
+            <ToggleGroupItem key={m.id} value={m.id} className="px-3">
+              {m.label}
+            </ToggleGroupItem>
+          ))}
+        </ToggleGroup>
+        <span className="flex-1" />
+        <Badge variant={badge.variant}>{badge.text}</Badge>
+      </div>
 
-      <section aria-label="Current fix" class="rounded border border-neutral-700 p-2 font-mono text-xs">
-        {st.mode === 'off' && <p>GPS is off; the COM port delivers no data.</p>}
-        {st.mode === 'browser' && <p>Permission: {st.permission}</p>}
-        {st.error && <p class="text-red-400">{st.error}</p>}
-        {st.mode !== 'off' && !st.fix && <p class="text-amber-300">No fix (sending empty sentences)</p>}
+      <section aria-label="Current fix" className="rounded-lg border p-3 font-mono text-xs">
+        {st.mode === 'off' && <p className="text-muted-foreground">GPS is off; the COM port delivers no data.</p>}
+        {st.mode === 'browser' && <p className="text-muted-foreground">Permission: {st.permission}</p>}
+        {st.error && <p className="text-destructive">{st.error}</p>}
+        {st.mode !== 'off' && !st.fix && <p className="text-warning">No fix (sending empty sentences)</p>}
         {st.fix && (
-          <dl class="grid grid-cols-[auto_1fr] gap-x-3">
-            <dt>Position</dt>
+          <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-0.5">
+            <dt className="text-muted-foreground">Position</dt>
             <dd>
               {st.fix.lat.toFixed(6)}, {st.fix.lon.toFixed(6)}
             </dd>
-            <dt>Speed</dt>
+            <dt className="text-muted-foreground">Speed</dt>
             <dd>{st.fix.speed === null ? '-' : `${(st.fix.speed * MS_TO_KMH).toFixed(1)} km/h`}</dd>
-            <dt>Heading</dt>
+            <dt className="text-muted-foreground">Heading</dt>
             <dd>{st.fix.heading === null ? '-' : `${st.fix.heading.toFixed(1)}°`}</dd>
-            <dt>Accuracy</dt>
+            <dt className="text-muted-foreground">Accuracy</dt>
             <dd>{st.fix.accuracy === null ? '-' : `${st.fix.accuracy.toFixed(0)} m`}</dd>
-            <dt>Sent</dt>
+            <dt className="text-muted-foreground">Sent</dt>
             <dd>{st.sentCount} bursts</dd>
           </dl>
         )}
@@ -83,76 +109,79 @@ export function GpsPanel({ ctrl }: { ctrl: ShellController }) {
 
       {settings.gpsMode === 'sim' && (
         <>
-          <section aria-label="Fixed position" class="flex flex-wrap items-end gap-2">
-            <Field label="Latitude">
-              <input class="panel-input w-28" inputMode="decimal" value={lat} onInput={(e) => setLat((e.target as HTMLInputElement).value)} />
+          <section aria-label="Fixed position" className="flex flex-wrap items-end gap-2">
+            <Field id="gps-lat" label="Latitude">
+              <Input id="gps-lat" className="w-32" inputMode="decimal" value={lat} onChange={(e) => setLat(e.target.value)} />
             </Field>
-            <Field label="Longitude">
-              <input class="panel-input w-28" inputMode="decimal" value={lon} onInput={(e) => setLon((e.target as HTMLInputElement).value)} />
+            <Field id="gps-lon" label="Longitude">
+              <Input id="gps-lon" className="w-32" inputMode="decimal" value={lon} onChange={(e) => setLon(e.target.value)} />
             </Field>
-            <button type="button" class="panel-btn" disabled={!posValid} onClick={setPosition}>
+            <Button variant="outline" disabled={!posValid} onClick={setPosition}>
+              <MapPin />
               Set position
-            </button>
+            </Button>
           </section>
 
-          <section aria-label="Route playback" class="flex flex-col gap-2">
-            <Field label="Waypoints (one 'lat, lon' per line)">
-              <textarea
-                class="panel-input h-24 font-mono text-xs"
+          <section aria-label="Route playback" className="flex flex-col gap-2">
+            <Field id="gps-wp" label="Waypoints (one 'lat, lon' per line)">
+              <Textarea
+                id="gps-wp"
+                className="h-24 font-mono text-xs"
                 value={settings.waypointsText}
                 aria-invalid={wp.errors.length > 0}
-                onInput={(e) => ctrl.updateSettings({ waypointsText: (e.target as HTMLTextAreaElement).value })}
+                onChange={(e) => ctrl.updateSettings({ waypointsText: e.target.value })}
               />
             </Field>
-            {wp.errors.length > 0 && <p class="text-xs text-red-400">Invalid waypoint on line {wp.errors.join(', ')}</p>}
-            <div class="flex flex-wrap items-end gap-2">
-              <Field label="Speed (km/h)">
-                <input
+            {wp.errors.length > 0 && <p className="text-xs text-destructive">Invalid waypoint on line {wp.errors.join(', ')}</p>}
+            <div className="flex flex-wrap items-end gap-3">
+              <Field id="gps-speed" label="Speed (km/h)">
+                <Input
+                  id="gps-speed"
                   type="number"
                   min={0}
                   max={400}
-                  class="panel-input w-20"
+                  className="w-24"
                   value={settings.speedKmh}
-                  onInput={(e) => {
-                    const v = Number((e.target as HTMLInputElement).value);
+                  onChange={(e) => {
+                    const v = Number(e.target.value);
                     if (Number.isFinite(v) && v >= 0) {
                       ctrl.updateSettings({ speedKmh: v });
-                      ctrl.gps.sim.setSpeed(v, now());
+                      ctrl.gps.sim.setSpeed(v, Date.now());
                     }
                   }}
                 />
               </Field>
-              <label class="flex items-center gap-1">
-                <input
-                  type="checkbox"
+              <div className="flex h-8 items-center gap-2">
+                <Switch
+                  id="gps-loop"
                   checked={settings.loopRoute}
-                  onChange={(e) => {
-                    const v = (e.target as HTMLInputElement).checked;
+                  onCheckedChange={(v) => {
                     ctrl.updateSettings({ loopRoute: v });
-                    ctrl.gps.sim.setLoop(v, now());
+                    ctrl.gps.sim.setLoop(v, Date.now());
                   }}
                 />
-                Loop
-              </label>
-              <button type="button" class="panel-btn" disabled={wp.points.length === 0 || wp.errors.length > 0} onClick={startRoute}>
+                <Label htmlFor="gps-loop">Loop</Label>
+              </div>
+              <Button disabled={wp.points.length === 0 || wp.errors.length > 0} onClick={startRoute}>
+                {sim.mode === 'route' ? <RotateCcw /> : <Play />}
                 {sim.mode === 'route' ? 'Restart route' : 'Start route'}
-              </button>
+              </Button>
               {sim.mode === 'route' && (
-                <button
-                  type="button"
-                  class="panel-btn"
+                <Button
+                  variant="outline"
                   onClick={() => {
-                    if (sim.paused) ctrl.gps.sim.resume(now());
-                    else ctrl.gps.sim.pause(now());
+                    if (sim.paused) ctrl.gps.sim.resume(Date.now());
+                    else ctrl.gps.sim.pause(Date.now());
                     ctrl.gps.simChanged();
                   }}
                 >
+                  {sim.paused ? <Play /> : <Pause />}
                   {sim.paused ? 'Resume' : 'Pause'}
-                </button>
+                </Button>
               )}
             </div>
             {sim.mode === 'route' && (
-              <p class="text-xs text-neutral-400" aria-live="polite">
+              <p className="text-xs text-muted-foreground tabular-nums" aria-live="polite">
                 {(sim.distance / 1000).toFixed(2)} / {(sim.routeLength / 1000).toFixed(2)} km{sim.finished ? ' (finished)' : ''}
                 {sim.paused ? ' (paused)' : ''}
               </p>
@@ -161,12 +190,6 @@ export function GpsPanel({ ctrl }: { ctrl: ShellController }) {
         </>
       )}
 
-      {st.lastNmea && (
-        <details>
-          <summary class="cursor-pointer text-xs text-neutral-400">Last NMEA burst</summary>
-          <pre class="mt-1 overflow-auto rounded bg-black/60 p-1 text-[10px]">{st.lastNmea}</pre>
-        </details>
-      )}
     </div>
   );
 }

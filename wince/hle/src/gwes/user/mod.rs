@@ -123,6 +123,11 @@ pub fn post_message(emu: &mut Emu, hwnd: u32, msg: u32, wparam: u32, lparam: u32
     queue::post(emu, tid, hwnd, msg, wparam, lparam)
 }
 
+/// PostThreadMessage to thread `tid` (no window).
+pub fn post_thread_message(emu: &mut Emu, tid: ThreadId, msg: u32, wparam: u32, lparam: u32) {
+    queue::post_to_thread(emu, tid, 0, msg, wparam, lparam);
+}
+
 /// Same-thread SendMessage (calls the window procedure synchronously).
 pub fn send_message(emu: &mut Emu, hwnd: u32, msg: u32, wparam: u32, lparam: u32) -> u32 {
     wndproc::send(emu, hwnd, msg, wparam, lparam)

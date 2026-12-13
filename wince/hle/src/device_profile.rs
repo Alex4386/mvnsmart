@@ -12,7 +12,8 @@
 //! ```
 //!
 //! `hostDir` is for native front ends only (relative paths are relative to the profile file); a front end that cannot
-//! name host folders (the browser) asks the user for each mount instead. Profiles hold device-specific values such as
+//! name host folders (the browser) asks the user for each mount instead, or mounts the zip/7z archive at the
+//! mount's `"url"` (a browser-only key this parser ignores). Profiles hold device-specific values such as
 //! model ids: they are local files, never part of the repository.
 
 use crate::config_json::parse_config;

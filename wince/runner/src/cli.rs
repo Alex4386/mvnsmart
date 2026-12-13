@@ -24,7 +24,8 @@ OPTIONS:
   --gps-nmea FILE          Feed NMEA sentences from FILE, one epoch per second
   --tap X,Y@SECONDS        Tap the screen at (X,Y) SECONDS after start (repeatable)
   --screen WxH             Screen size (default: the profile's, else 320x240)
-  --profile FILE           Device profile JSON: screenWidth/screenHeight, registrySeed, gpsPorts,
+  --profile FILE           Device profile JSON: screenWidth/screenHeight, registrySeed,
+                           gpsOutputs [{device, protocol: nmea|sirf|ubx, sentences?}], gpsApi,
                            mounts [{cePath, hostDir}] and autorun {exe, args}. hostDir is relative to
                            the profile; a mount without one is asked for on the terminal. Without
                            --profile: wince-profile.json at the root of a --mount folder, else in the

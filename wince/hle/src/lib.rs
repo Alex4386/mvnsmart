@@ -7,6 +7,7 @@ pub mod crt;
 pub mod device_profile;
 pub mod emu;
 pub mod fs;
+pub mod gps;
 pub mod gwes;
 pub mod kernel;
 pub mod loader;

@@ -22,7 +22,7 @@ mod vm;
 mod vm_api;
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use crate::api::{ApiDef, ApiTable};
 use crate::emu::{Emu, StepResult};
@@ -113,6 +113,19 @@ pub fn call_guest(emu: &mut Emu, addr: u32, args: &[u32]) -> u32 {
     sched::call_guest(emu, addr, args)
 }
 
+/// call_guest on thread `tid` (e.g. a driver's own callback thread, created suspended so it only ever runs callbacks).
+/// Returns 0 without calling if the thread is gone.
+pub fn call_guest_on(emu: &mut Emu, tid: ThreadId, addr: u32, args: &[u32]) -> u32 {
+    sched::call_guest_on(emu, tid, addr, args)
+}
+
+/// Ends a thread that is not the current one (e.g. a driver's callback thread when the driver closes).
+pub fn end_thread(emu: &mut Emu, tid: ThreadId) {
+    if threads::is_alive(emu, tid) {
+        threads::exit(emu, tid, 0);
+    }
+}
+
 /// Ends the current API call by jumping to guest code at `addr` (Thumb if bit 0) with `args` in R0..R3, leaving LR
 /// untouched: the guest function returns straight to the API's caller with its own R0 as the API result. Only valid
 /// in the API the trap handler invoked for the guest (`is_direct_trap`), with at most 4 word arguments.
@@ -192,6 +205,14 @@ pub fn handle_close(emu: &mut Emu, h: u32) -> bool {
             true
         }
     }
+}
+
+/// SetEvent on an event handle (for drivers that signal guest events). Returns false if `h` is not an event.
+pub fn set_event(emu: &mut Emu, h: u32) -> bool {
+    let Some(ev) = emu.kernel.handles.downcast_mut::<sync::EventObj>(h) else { return false };
+    ev.signaled = true;
+    sync::grant_pass(emu);
+    true
 }
 
 // ── Memory ──

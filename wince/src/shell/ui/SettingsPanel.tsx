@@ -1,131 +1,100 @@
-/** Settings: screen resolution, GPS COM ports, registry seed (validated JSON) and API tracing. Persisted. */
-import { useState } from 'preact/hooks';
+/** Settings: screen resolution, GPS outputs, registry seed (validated JSON) and API tracing. Persisted. */
+import { TriangleAlert } from 'lucide-react';
+import type { ReactNode } from 'react';
+import { Alert, AlertDescription } from '@/components/ui/alert';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Separator } from '@/components/ui/separator';
+import { Switch } from '@/components/ui/switch';
+import { MAX_SCREEN_DIM, MIN_SCREEN_DIM, RESOLUTION_CUSTOM, RESOLUTION_PRESETS } from '../constants';
 import type { ShellController } from '../controller';
-import { COM_PORTS, MAX_SCREEN_DIM, MIN_SCREEN_DIM, RESOLUTION_CUSTOM, RESOLUTION_PRESETS } from '../constants';
-import { clampDim, validateRegistrySeed } from '../settings';
-import { useShell } from './ce';
+import { clampDim } from '../settings';
+import { GpsOutputsEditor } from './GpsOutputsEditor';
+import { useShell } from './hooks';
+import { RegistrySeedEditor } from './RegistrySeedEditor';
 
-const SEED_EXAMPLE = `[
-  { "key": "HKEY_LOCAL_MACHINE\\\\SOFTWARE\\\\Example", "value": "Port", "type": "REG_SZ", "data": "COM2:" },
-  { "key": "HKEY_LOCAL_MACHINE\\\\SOFTWARE\\\\Example", "value": "Baud", "type": "REG_DWORD", "data": 4800 }
-]`;
+function Section({ title, description, children }: { title: string; description?: ReactNode; children: ReactNode }) {
+  return (
+    <section className="flex flex-col gap-2">
+      <div>
+        <h3 className="text-sm font-medium">{title}</h3>
+        {description && <p className="text-xs text-muted-foreground">{description}</p>}
+      </div>
+      {children}
+    </section>
+  );
+}
 
 export function SettingsPanel({ ctrl }: { ctrl: ShellController }) {
   const state = useShell(ctrl);
   const s = state.settings;
-  const [seedText, setSeedText] = useState(s.registrySeedText);
-  const seed = validateRegistrySeed(seedText);
-  const pending = state.running !== null;
 
   return (
-    <form class="flex flex-col gap-4 text-sm" onSubmit={(e) => e.preventDefault()}>
-      {pending && <p class="rounded bg-amber-900/40 p-2 text-xs text-amber-200">Changes apply when the next program starts.</p>}
+    <div className="flex flex-col gap-4 text-sm">
+      {state.running !== null && (
+        <Alert>
+          <TriangleAlert />
+          <AlertDescription>Changes apply when the next program starts.</AlertDescription>
+        </Alert>
+      )}
 
-      <fieldset class="flex flex-col gap-2">
-        <legend class="mb-1 font-semibold">Screen</legend>
-        <label class="flex items-center gap-2">
-          Resolution
-          <select class="panel-input" value={s.resolution} onChange={(e) => ctrl.updateSettings({ resolution: (e.target as HTMLSelectElement).value })}>
+      <Section title="Screen">
+        <Select value={s.resolution} onValueChange={(v) => ctrl.updateSettings({ resolution: v })}>
+          <SelectTrigger aria-label="Resolution" className="w-56">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
             {RESOLUTION_PRESETS.map((r) => (
-              <option key={r.id} value={r.id}>
+              <SelectItem key={r.id} value={r.id}>
                 {r.label}
-              </option>
+              </SelectItem>
             ))}
-            <option value={RESOLUTION_CUSTOM}>Custom</option>
-          </select>
-        </label>
+            <SelectItem value={RESOLUTION_CUSTOM}>Custom</SelectItem>
+          </SelectContent>
+        </Select>
         {s.resolution === RESOLUTION_CUSTOM && (
-          <div class="flex items-center gap-2">
-            <label class="flex items-center gap-1">
-              Width
-              <input
-                type="number"
-                class="panel-input w-20"
-                min={MIN_SCREEN_DIM}
-                max={MAX_SCREEN_DIM}
-                value={s.customWidth}
-                onChange={(e) => ctrl.updateSettings({ customWidth: clampDim(Number((e.target as HTMLInputElement).value)) })}
-              />
-            </label>
-            <label class="flex items-center gap-1">
-              Height
-              <input
-                type="number"
-                class="panel-input w-20"
-                min={MIN_SCREEN_DIM}
-                max={MAX_SCREEN_DIM}
-                value={s.customHeight}
-                onChange={(e) => ctrl.updateSettings({ customHeight: clampDim(Number((e.target as HTMLInputElement).value)) })}
-              />
-            </label>
+          <div className="flex items-center gap-3">
+            {(['customWidth', 'customHeight'] as const).map((k) => (
+              <div key={k} className="flex items-center gap-2">
+                <Label htmlFor={k}>{k === 'customWidth' ? 'Width' : 'Height'}</Label>
+                <Input
+                  id={k}
+                  type="number"
+                  className="w-24"
+                  min={MIN_SCREEN_DIM}
+                  max={MAX_SCREEN_DIM}
+                  defaultValue={s[k]}
+                  onBlur={(e) => ctrl.updateSettings({ [k]: clampDim(Number(e.target.value)) })}
+                />
+              </div>
+            ))}
           </div>
         )}
-      </fieldset>
+      </Section>
 
-      <fieldset class="flex flex-col gap-1">
-        <legend class="mb-1 font-semibold">GPS serial ports</legend>
-        <p class="text-xs text-neutral-400">Ports that deliver NMEA. None checked = every COMn: port.</p>
-        <div class="flex flex-wrap gap-3">
-          {COM_PORTS.map((p) => (
-            <label key={p} class="flex items-center gap-1">
-              <input
-                type="checkbox"
-                checked={s.gpsPorts.includes(p)}
-                onChange={(e) => {
-                  const on = (e.target as HTMLInputElement).checked;
-                  const ports = on ? [...s.gpsPorts, p] : s.gpsPorts.filter((x) => x !== p);
-                  ctrl.updateSettings({ gpsPorts: COM_PORTS.filter((x) => ports.includes(x)) });
-                }}
-              />
-              {p}
-            </label>
-          ))}
+      <Separator />
+
+      <Section title="GPS outputs" description="Serial devices that carry the position, each in its own protocol.">
+        <GpsOutputsEditor ctrl={ctrl} />
+      </Section>
+
+      <Separator />
+
+      <Section title="Registry seed" description="Values created in the registry before a program starts.">
+        <RegistrySeedEditor ctrl={ctrl} />
+      </Section>
+
+      <Separator />
+
+      <Section title="Debugging">
+        <div className="flex items-center gap-2">
+          <Switch id="trace-api" checked={s.traceApi} onCheckedChange={(v) => ctrl.updateSettings({ traceApi: v })} />
+          <Label htmlFor="trace-api" className="font-normal">
+            Trace every API call (very slow; enable the debug level in the log)
+          </Label>
         </div>
-      </fieldset>
-
-      <fieldset class="flex flex-col gap-1">
-        <legend class="mb-1 font-semibold">Registry seed</legend>
-        <p class="text-xs text-neutral-400">
-          JSON array of values created before the program starts. Types: REG_SZ (string), REG_DWORD (number), REG_BINARY (hex string),
-          REG_MULTI_SZ (string array).
-        </p>
-        <textarea
-          class="panel-input h-32 font-mono text-xs"
-          spellcheck={false}
-          aria-label="Registry seed JSON"
-          aria-invalid={!seed.ok}
-          aria-describedby="seed-status"
-          placeholder={SEED_EXAMPLE}
-          value={seedText}
-          onInput={(e) => {
-            const text = (e.target as HTMLTextAreaElement).value;
-            setSeedText(text);
-            // Only valid drafts reach the emulator; invalid ones stay in the editor.
-            if (validateRegistrySeed(text).ok) ctrl.updateSettings({ registrySeedText: text });
-          }}
-        />
-        <div id="seed-status" aria-live="polite" class="text-xs">
-          {seed.ok ? (
-            <span class="text-green-400">
-              Valid: {seed.entries.length} value{seed.entries.length === 1 ? '' : 's'}
-            </span>
-          ) : (
-            <ul class="list-disc pl-4 text-red-400">
-              {seed.errors.map((er) => (
-                <li key={er}>{er}</li>
-              ))}
-            </ul>
-          )}
-        </div>
-      </fieldset>
-
-      <fieldset class="flex flex-col gap-1">
-        <legend class="mb-1 font-semibold">Debugging</legend>
-        <label class="flex items-center gap-2">
-          <input type="checkbox" checked={s.traceApi} onChange={(e) => ctrl.updateSettings({ traceApi: (e.target as HTMLInputElement).checked })} />
-          Trace every API call (very slow; enable the debug level in the log)
-        </label>
-      </fieldset>
-    </form>
+      </Section>
+    </div>
   );
 }

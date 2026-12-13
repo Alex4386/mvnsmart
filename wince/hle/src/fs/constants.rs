@@ -154,10 +154,69 @@ pub const SND_FILENAME: u32 = 0x0002_0000;
 /// SND_RESOURCE is 0x00040004 (includes SND_MEMORY); this is its distinguishing bit.
 pub const SND_RESOURCE_BIT: u32 = 0x0004_0000;
 pub const MMSYSERR_NOERROR: u32 = 0;
+pub const MMSYSERR_ERROR: u32 = 1;
+pub const MMSYSERR_BADDEVICEID: u32 = 2;
+pub const MMSYSERR_INVALHANDLE: u32 = 5;
+pub const MMSYSERR_NOMEM: u32 = 7;
+pub const MMSYSERR_NOTSUPPORTED: u32 = 8;
+pub const MMSYSERR_BADERRNUM: u32 = 9;
+pub const MMSYSERR_INVALFLAG: u32 = 10;
 pub const MMSYSERR_INVALPARAM: u32 = 11;
 pub const WAVE_VOLUME_MAX: u32 = 0xFFFF_FFFF;
 /// Largest SND_MEMORY image we accept from a RIFF header (guards against garbage sizes).
 pub const MAX_SOUND_BYTES: usize = 64 * 1024 * 1024;
+
+// ── mmsystem.h: waveOut ──
+pub const WAVERR_BADFORMAT: u32 = 32;
+pub const WAVERR_STILLPLAYING: u32 = 33;
+pub const WAVERR_UNPREPARED: u32 = 34;
+/// uDeviceID that picks the wave mapper (which converts compressed formats through ACM).
+pub const WAVE_MAPPER: u32 = 0xFFFF_FFFF;
+pub const WAVE_FORMAT_QUERY: u32 = 0x0001;
+pub const WAVE_MAPPED: u32 = 0x0004;
+pub const CALLBACK_TYPEMASK: u32 = 0x0007_0000;
+pub const CALLBACK_NULL: u32 = 0x0000_0000;
+pub const CALLBACK_WINDOW: u32 = 0x0001_0000;
+/// CALLBACK_THREAD (= CALLBACK_TASK): dwCallback is a thread id.
+pub const CALLBACK_THREAD: u32 = 0x0002_0000;
+pub const CALLBACK_FUNCTION: u32 = 0x0003_0000;
+pub const CALLBACK_EVENT: u32 = 0x0005_0000;
+/// MM_WOM_OPEN/CLOSE/DONE; WOM_* (the waveOutProc uMsg values) are the same numbers.
+pub const MM_WOM_OPEN: u32 = 0x3BB;
+pub const MM_WOM_CLOSE: u32 = 0x3BC;
+pub const MM_WOM_DONE: u32 = 0x3BD;
+/// WAVEHDR: lpData, dwBufferLength, dwBytesRecorded, dwUser, dwFlags, dwLoops, lpNext, reserved.
+pub const WAVEHDR_SIZE: u32 = 32;
+pub const WAVEHDR_DATA: u32 = 0;
+pub const WAVEHDR_LENGTH: u32 = 4;
+pub const WAVEHDR_FLAGS: u32 = 16;
+pub const WAVEHDR_LOOPS: u32 = 20;
+pub const WHDR_DONE: u32 = 0x01;
+pub const WHDR_PREPARED: u32 = 0x02;
+pub const WHDR_BEGINLOOP: u32 = 0x04;
+pub const WHDR_ENDLOOP: u32 = 0x08;
+pub const WHDR_INQUEUE: u32 = 0x10;
+/// MMTIME: wType, then a union (DWORD for TIME_MS/SAMPLES/BYTES); 12 bytes in all.
+pub const MMTIME_SIZE: u32 = 12;
+pub const TIME_MS: u32 = 0x01;
+pub const TIME_SAMPLES: u32 = 0x02;
+pub const TIME_BYTES: u32 = 0x04;
+/// WAVEOUTCAPSW: wMid, wPid, vDriverVersion, szPname[MAXPNAMELEN], dwFormats, wChannels, wReserved1, dwSupport.
+pub const WAVEOUTCAPS_SIZE: usize = 84;
+pub const MAXPNAMELEN: usize = 32;
+pub const MM_MICROSOFT: u16 = 1;
+/// WAVE_FORMAT_1M08 ... WAVE_FORMAT_4S16: every 11/22/44 kHz, mono/stereo, 8/16-bit combination.
+pub const WAVE_FORMATS_ALL_STANDARD: u32 = 0x0FFF;
+pub const WAVECAPS_VOLUME: u32 = 0x0004;
+pub const WAVE_OUT_DRIVER_VERSION: u32 = 0x0100;
+pub const WAVE_OUT_DEVICE_NAME: &str = "Audio Output";
+/// MAXERRORLENGTH: waveOutGetErrorText texts fit in this many WCHARs with the terminator.
+pub const MAXERRORLENGTH: usize = 256;
+
+// ── mmreg.h: wave format tags ──
+pub const WAVE_FORMAT_PCM: u16 = 0x0001;
+pub const WAVE_FORMAT_ADPCM: u16 = 0x0002;
+pub const WAVE_FORMAT_IMA_ADPCM: u16 = 0x0011;
 
 // ── winsock.h ──
 pub const WSADESCRIPTION_LEN: usize = 256;

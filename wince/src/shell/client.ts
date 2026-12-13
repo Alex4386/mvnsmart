@@ -1,5 +1,5 @@
 /** Main-thread side of the worker protocol (shared/protocol.ts). */
-import type { DirEntry, EmulatorConfig, FromWorker, InputEvent, MountSpec, ToWorker } from '../shared/protocol';
+import type { DirEntry, EmulatorConfig, FromWorker, GpsFix, InputEvent, MountSpec, ToWorker } from '../shared/protocol';
 import type { WorkerFactory } from './worker-factory';
 
 export type ClientListener = (msg: FromWorker) => void;
@@ -74,8 +74,8 @@ export class EmulatorClient {
     if (this.ready) this.worker.postMessage({ type: 'input', event } satisfies ToWorker);
   }
 
-  nmea(data: string): void {
-    if (this.ready) this.worker.postMessage({ type: 'nmea', data } satisfies ToWorker);
+  gpsFix(fix: GpsFix | null, time: number): void {
+    if (this.ready) this.worker.postMessage({ type: 'gpsFix', fix, time } satisfies ToWorker);
   }
 
   setConfig(config: Partial<EmulatorConfig>): void {

@@ -141,6 +141,25 @@ pub unsafe extern "C" fn wce_emu_push_gps(emu: *mut WceEmu, data: *const u8, len
     unsafe { with_emu(emu, (), |e| ops::push_gps(e, d)) }
 }
 
+/// # Safety
+/// `emu` valid or NULL.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn wce_emu_set_gps_fix(
+    emu: *mut WceEmu,
+    has_fix: i32,
+    time_ms: f64,
+    lat: f64,
+    lon: f64,
+    alt: f64,
+    speed: f64,
+    heading: f64,
+    accuracy: f64,
+    satellites: i32,
+) {
+    unsafe { with_emu(emu, (), |e| ops::set_gps_fix(e, has_fix, time_ms, lat, lon, alt, speed, heading, accuracy, satellites)) }
+}
+
 /// Lists a guest directory as JSON. Returns -1 if missing, else the JSON length in bytes (excluding the NUL).
 /// The JSON is copied only when it fits in `cap`; a NUL follows it when `cap` > length.
 ///

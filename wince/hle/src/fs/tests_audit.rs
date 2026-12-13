@@ -107,22 +107,22 @@ fn stale_registry_handle_stays_deleted_after_recreate() {
 #[test]
 fn comm_events_rxflag_and_rxchar() {
     let mut s = Serial::default();
-    let gps = s.open("COM3:", true);
-    let dead = s.open("COM9:", false);
+    let gps = s.open("COM3:", Some("G".into()));
+    let dead = s.open("COM9:", None);
     s.ports.get_mut(&gps).unwrap().dcb[DCB_OFF_EVTCHAR] = b'\n';
     s.ports.get_mut(&gps).unwrap().mask = EV_RXFLAG;
     s.ports.get_mut(&dead).unwrap().mask = EV_RXCHAR | EV_RXFLAG;
     assert_eq!(s.pending_events(gps), 0);
-    s.ring.push(b"$GPGGA,123");
+    s.push("G", b"$GPGGA,123");
     // Data without the event character: EV_RXFLAG does not fire, and EV_RXCHAR is not monitored.
     assert_eq!(s.pending_events(gps), 0);
-    s.ring.push(b"*4F\r\n");
+    s.push("G", b"*4F\r\n");
     assert_eq!(s.pending_events(gps), EV_RXFLAG);
     s.ports.get_mut(&gps).unwrap().mask = EV_RXCHAR | EV_RXFLAG;
     assert_eq!(s.pending_events(gps), EV_RXCHAR | EV_RXFLAG);
     // Reading past the event character clears EV_RXFLAG; the rest still raises EV_RXCHAR.
     s.read(gps, 15);
-    s.ring.push(b"$GP");
+    s.push("G", b"$GP");
     assert_eq!(s.pending_events(gps), EV_RXCHAR);
     s.read(gps, 100);
     assert_eq!(s.pending_events(gps), 0);
@@ -136,10 +136,10 @@ fn comm_events_rxflag_and_rxchar() {
 fn serial_read_timeout_end_to_end() {
     // GPS reader with a 1 s total timeout for 512 bytes and a 50 ms interval: returns as soon as a sentence is in.
     let mut s = Serial::default();
-    let h = s.open("COM1:", true);
+    let h = s.open("COM1:", Some("G".into()));
     let plan = read_plan(&[50, 0, 1000, 0, 0], 512);
     assert_eq!(read_step(plan, s.available(h).unwrap(), false, 0.0), ReadStep::Block { min_bytes: 1, timeout_ms: Some(1000) });
-    s.ring.push(b"$GPRMC\r\n");
+    s.push("G", b"$GPRMC\r\n");
     assert_eq!(read_step(plan, s.available(h).unwrap(), false, 300.0), ReadStep::Return);
     assert_eq!(s.read(h, 512), b"$GPRMC\r\n");
     // MAXDWORD/MAXDWORD/constant: block for at most the constant; an elapsed retry never re-blocks for the full time.

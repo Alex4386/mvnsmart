@@ -1,11 +1,10 @@
 /**
- * Chooses the GPS source (browser, simulator or off), generates NMEA once per second and hands it to a sink
- * (the shell sends it to the worker as { type: 'nmea' }). Main thread only.
+ * Chooses the GPS source (browser, simulator or off) and hands this second's fix to a sink once per second (the shell
+ * sends it to the worker as { type: 'gpsFix' }; the HLE encodes it as NMEA, SiRF or UBX per output). Main thread only.
  */
 import type { GpsFix } from '../shared/protocol';
-import { NMEA_INTERVAL_MS } from './constants';
+import { GPS_INTERVAL_MS } from './constants';
 import { GeolocationSource, type GeoPermission } from './geolocation';
-import { generateNmea } from './nmea';
 import { GpsSimulator, type SimulatorSnapshot } from './simulator';
 
 export type GpsMode = 'off' | 'browser' | 'sim';
@@ -19,8 +18,6 @@ export interface GpsStatus {
   fix: GpsFix | null;
   permission: GeoPermission;
   error: string | null;
-  /** The NMEA burst sent last. */
-  lastNmea: string;
   sentCount: number;
   sim: SimulatorSnapshot;
 }
@@ -34,12 +31,11 @@ export class GpsController {
   private permission: GeoPermission = 'unknown';
   private error: string | null = null;
   private lastFix: GpsFix | null = null;
-  private lastNmea = '';
   private sentCount = 0;
   private timer: ReturnType<typeof setInterval> | null = null;
   private listeners = new Set<(s: GpsStatus) => void>();
 
-  constructor(private readonly sink: (nmea: string) => void) {}
+  constructor(private readonly sink: (fix: GpsFix | null, time: number) => void) {}
 
   getMode(): GpsMode {
     return this.mode;
@@ -100,7 +96,6 @@ export class GpsController {
       fix: this.lastFix,
       permission: this.permission,
       error: this.error,
-      lastNmea: this.lastNmea,
       sentCount: this.sentCount,
       sim: this.sim.snapshot(),
     };
@@ -114,7 +109,7 @@ export class GpsController {
   }
 
   private startTimer(): void {
-    if (this.timer === null) this.timer = setInterval(() => this.tick(), NMEA_INTERVAL_MS);
+    if (this.timer === null) this.timer = setInterval(() => this.tick(), GPS_INTERVAL_MS);
   }
 
   private stopTimer(): void {
@@ -134,9 +129,8 @@ export class GpsController {
       return;
     }
     this.lastFix = fix;
-    this.lastNmea = generateNmea(fix, now);
     this.sentCount++;
-    this.sink(this.lastNmea);
+    this.sink(fix, now);
     this.emit();
   }
 

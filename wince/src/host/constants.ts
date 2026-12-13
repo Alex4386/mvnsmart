@@ -53,6 +53,22 @@ export const READ_CACHE_MAX_BYTES = 32 * 1024 * 1024;
 /** Reads longer than this many blocks bypass the cache (bulk reads gain nothing from it). */
 export const READ_CACHE_MAX_SPAN_BLOCKS = 4;
 
+/** Remote (HTTP Range) zip entries: block size of stored-entry reads, and the most inflated bytes kept for deflated ones. */
+export const REMOTE_BLOCK = 256 * 1024;
+export const REMOTE_INFLATE_CACHE_MAX_BYTES = 64 * 1024 * 1024;
+/** Bytes read at a local file header to find the entry data (30-byte header + name + extra, usually small). */
+export const REMOTE_LOCAL_HEADER_PROBE = 1024;
+/** Zip local file header (APPNOTE 4.3.7): signature, fixed size, offsets of the name and extra field lengths. */
+export const ZIP_LOCAL_SIG = 0x04034b50;
+export const ZIP_LOCAL_HEADER_SIZE = 30;
+export const ZIP_LOCAL_NAME_LEN_OFFSET = 26;
+export const ZIP_LOCAL_EXTRA_LEN_OFFSET = 28;
+export const ZIP_METHOD_STORED = 0;
+export const ZIP_METHOD_DEFLATE = 8;
+/** HTTP statuses of a Range response. */
+export const HTTP_OK = 200;
+export const HTTP_PARTIAL_CONTENT = 206;
+
 /** OPFS layout: <root>/wince-overlays/<key>/{meta.json,data.bin}; <root>/wince-storage/<key>. */
 export const OPFS_OVERLAY_DIR = 'wince-overlays';
 export const OPFS_STORAGE_DIR = 'wince-storage';

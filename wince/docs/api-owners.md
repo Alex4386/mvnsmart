@@ -418,7 +418,7 @@ panics on duplicates). The registration tests check every section against the mo
 - `commctrl.dll!InitCommonControlsEx`
 - `commctrl.dll!PropertySheetW`
 
-## fs (50)
+## fs (69)
 
 - `coredll.dll!CeCreateDatabase`
 - `coredll.dll!CeDeleteDatabase`
@@ -465,8 +465,27 @@ panics on duplicates). The registration tests check every section against the mo
 - `coredll.dll!SetFilePointer`
 - `coredll.dll!SetFileTime`
 - `coredll.dll!SetupComm`
+- `coredll.dll!sndPlaySoundW`
+- `coredll.dll!waveOutBreakLoop`
+- `coredll.dll!waveOutClose`
+- `coredll.dll!waveOutGetDevCaps`
+- `coredll.dll!waveOutGetErrorText`
+- `coredll.dll!waveOutGetID`
+- `coredll.dll!waveOutGetPitch`
+- `coredll.dll!waveOutGetPlaybackRate`
+- `coredll.dll!waveOutGetPosition`
 - `coredll.dll!waveOutGetVolume`
+- `coredll.dll!waveOutMessage`
+- `coredll.dll!waveOutOpen`
+- `coredll.dll!waveOutPause`
+- `coredll.dll!waveOutPrepareHeader`
+- `coredll.dll!waveOutReset`
+- `coredll.dll!waveOutRestart`
+- `coredll.dll!waveOutSetPitch`
+- `coredll.dll!waveOutSetPlaybackRate`
 - `coredll.dll!waveOutSetVolume`
+- `coredll.dll!waveOutUnprepareHeader`
+- `coredll.dll!waveOutWrite`
 - `coredll.dll!WriteFile`
 - `ws2.dll!WSACleanup`
 - `ws2.dll!WSAStartup`
@@ -482,3 +501,10 @@ panics on duplicates). The registration tests check every section against the mo
 - `coredll.dll!LoadLibraryW`
 - `coredll.dll!LoadResource`
 - `coredll.dll!SizeofResource`
+
+## gps (4)
+
+- `gpsapi.dll!GPSCloseDevice`
+- `gpsapi.dll!GPSGetDeviceState`
+- `gpsapi.dll!GPSGetPosition`
+- `gpsapi.dll!GPSOpenDevice`

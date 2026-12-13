@@ -1,6 +1,7 @@
 //! Virtual file system over host mounts, Win32 file APIs, the registry, COM/GPS devices, audio APIs, ws2.
 //! Owner: fs agent. The pub signatures in this file are the contract: keep them. Add submodules freely.
 
+mod adpcm;
 mod audio;
 mod comm_api;
 pub mod constants;
@@ -17,9 +18,14 @@ pub mod serial;
 pub mod vfs;
 mod vfs_io;
 mod vfs_ops;
+pub mod wave_format;
+mod wave_out;
+mod wave_out_api;
 
 #[cfg(test)]
 mod tests_api;
+#[cfg(test)]
+mod tests_audio;
 #[cfg(test)]
 mod tests_audit;
 #[cfg(test)]
@@ -38,8 +44,9 @@ use crate::platform::LogLevel;
 pub struct FsState {
     vfs: vfs::Vfs,
     registry: registry::Registry,
-    serial: serial::Serial,
+    pub(crate) serial: serial::Serial,
     audio: audio::AudioState,
+    wave_out: wave_out::WaveOutState,
     /// Outstanding WSAStartup calls.
     wsa_starts: u32,
 }
@@ -109,12 +116,23 @@ pub fn init(emu: &mut Emu) {
     emu.fs.registry.last_flush_ms = emu.plat.now_ms();
 }
 
+/// Returns waveOut buffers whose playing time has passed (call before each emulator step).
+pub fn audio_tick(emu: &mut Emu, now_ms: f64) {
+    wave_out::tick(emu, now_ms);
+}
+
+/// When the next waveOut buffer completes (Platform::now_ms clock); INFINITY if none is playing.
+pub fn audio_next_wake_ms(emu: &Emu) -> f64 {
+    wave_out::next_wake_ms(emu)
+}
+
 pub fn register(t: &mut ApiTable) {
     file_api::register(t);
     dir_api::register(t);
     reg_api::register(t);
     comm_api::register(t);
     audio::register(t);
+    wave_out_api::register(t);
     misc_api::register(t);
 }
 
@@ -185,9 +203,9 @@ pub fn read_all(emu: &mut Emu, ce_path: &str) -> Option<Vec<u8>> {
     Some(buf)
 }
 
-/// Appends NMEA bytes to the GPS serial stream (every open GPS port sees them).
-pub fn push_gps_data(emu: &mut Emu, data: &[u8]) {
-    emu.fs.serial.ring.push(data);
+/// Appends bytes to a GPS serial stream (every open port reading it sees them). See crate::gps.
+pub fn serial_push(emu: &mut Emu, stream: &str, data: &[u8]) {
+    emu.fs.serial.push(stream, data);
     // The host pushes GPS data periodically: a convenient point to persist pending registry changes.
     reg_api::maybe_flush(emu, false);
 }

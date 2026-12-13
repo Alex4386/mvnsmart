@@ -139,7 +139,7 @@ impl ApiTable {
 }
 
 /// DLLs implemented in HLE: no guest image is loaded for them.
-pub const HLE_DLLS: &[&str] = &["coredll.dll", "commctrl.dll", "ws2.dll", "winsock.dll", "aygshell.dll"];
+pub const HLE_DLLS: &[&str] = &["coredll.dll", "commctrl.dll", "ws2.dll", "winsock.dll", "aygshell.dll", "gpsapi.dll"];
 
 /// Registers every module's APIs. Called once by `Emu::new`.
 pub fn register_all(t: &mut ApiTable) {
@@ -149,4 +149,5 @@ pub fn register_all(t: &mut ApiTable) {
     crate::gwes::user::register(t);
     crate::gwes::gdi::register(t);
     crate::crt::register(t);
+    crate::gps::register(t);
 }

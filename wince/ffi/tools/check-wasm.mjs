@@ -37,6 +37,10 @@ const IMPORTS = {
   font_metrics: [[I, I, I, I, I, I], []],
   font_glyph: [[I, I, I, I, I, I, I, I], [I]],
   emit: [[I, I], []],
+  wave_open: [[I, I, I], []],
+  wave_write: [[I, I, I], []],
+  wave_reset: [[I], []],
+  wave_close: [[I], []],
 };
 const EXPORTS = {
   wce_alloc: [[I], [I]],
@@ -51,6 +55,7 @@ const EXPORTS = {
   wce_emu_pointer: [[I, I, I, I], []],
   wce_emu_key: [[I, I, I, I], []],
   wce_emu_push_gps: [[I, I, I], []],
+  wce_emu_set_gps_fix: [[I, I, F, F, F, F, F, F, F, I], []],
   wce_emu_list: [[I, I, I, I, I], [I]],
   wce_emu_stop: [[I], []],
 };

@@ -15,7 +15,9 @@ are derived from its binaries and are git-ignored):
   functions), `commctrl.dll` (11) and `ws2.dll` (2).
 - Plugin DLLs are loaded through `LoadLibraryW`/`GetProcAddressW` (`mModuleCreate`).
 - Map data is memory-mapped (`CreateFileForMappingW`, `MapViewOfFile`) from files of up to 1.2 GB.
-- GPS arrives as NMEA through `CreateFileW("COMn:")` and `ReadFile` on its own thread.
+- GPS: the host reports a position fix per second; the HLE receiver model (`hle/src/gps`) encodes it for each
+  configured serial device (`CreateFileW("COMn:")`, or any stream-driver name like `"GPD0:"`) as NMEA, SiRF binary
+  or UBX, and gpsapi.dll (GPS Intermediate Driver, when `gpsApi` is set) reports it to GPSID clients.
 - Text is Korean, so the ANSI codepage is 949.
 
 ## Crates and packages
@@ -32,7 +34,7 @@ wince/Cargo.toml        workspace
 wince/src/              TypeScript (browser)
   host/   the emulator worker: loads wince_ffi.wasm, implements the "wce_host" imports, speaks shared/protocol.ts
   shell/  the main-thread UI: fake CE desktop, explorer, mounting, screen, input, logs, settings
-  gps/    Geolocation / simulator -> NMEA (sent to the worker as 'nmea' messages)
+  gps/    Geolocation / simulator -> position fixes (sent to the worker as 'gpsFix' messages)
   shared/protocol.ts   main thread <-> worker messages
 ```
 
@@ -108,6 +110,8 @@ double  wce_emu_next_wake(WceEmu *);
 void    wce_emu_pointer(WceEmu *, int action /*0 down 1 move 2 up*/, int x, int y);
 void    wce_emu_key(WceEmu *, int down, uint32_t vk, uint32_t ch /*0 = none*/);
 void    wce_emu_push_gps(WceEmu *, const uint8_t *data, size_t len);
+void    wce_emu_set_gps_fix(WceEmu *, int has_fix, double time_ms, double lat, double lon, double alt,
+                            double speed, double heading, double accuracy, int satellites);
 int     wce_emu_list(WceEmu *, const char *ce_path, char *out_json, size_t cap); /* -1 missing, else bytes needed */
 void    wce_emu_stop(WceEmu *);
 ```
@@ -125,6 +129,7 @@ void    wce_emu_stop(WceEmu *);
 - `wce_emu_pointer(emu, action, x, y)`
 - `wce_emu_key(emu, down, vk, ch)`
 - `wce_emu_push_gps(emu, ptr, len)`
+- `wce_emu_set_gps_fix(emu, has_fix, time_ms: f64, lat: f64, lon: f64, alt: f64, speed: f64, heading: f64, accuracy: f64, satellites)`
 - `wce_emu_list(emu, path_ptr, path_len, out_ptr, out_cap) -> i32`
 - `wce_emu_stop(emu)`
 - `wce_emu_free(emu)`
@@ -154,12 +159,16 @@ that exceeds the capacity, Rust grows its buffer and calls again.
 | `audio_play` | `(id, wav_ptr, wav_len, loop i32)` | |
 | `audio_stop` | `(id i32)` | -1 = all |
 | `audio_volume` | `(v u32)` | |
+| `wave_open` | `(id, channels, rate)` | waveOut stream of interleaved s16le PCM |
+| `wave_write` | `(id, pcm_ptr, pcm_len)` | play right after the previous data (at once after an underrun) |
+| `wave_reset` / `wave_close` | `(id)` | reset drops everything queued or playing |
 | `font_metrics` | `(face_ptr, face_len, height, weight, italic, out_ptr)` | writes 5 i32: ascent, descent, internal_leading, avg_char_width, max_char_width |
 | `font_glyph` | `(face_ptr, face_len, height, weight, italic, ch u32, out_ptr, out_cap) -> i32` | -1 = none; else needed size `20 + w*h`: header 5 i32 (width, height, left, top, advance), then alpha bytes |
 | `emit` | `(json_ptr, json_len)` | `{"type":"state","state":"running|exited|crashed|idle","detail"}`, `{"type":"crash","reason","pc","regs":[17],"backtrace":[..]}`, `{"type":"stats","mips","frames","apiCalls"}` |
 
 The config JSON is `EmulatorConfig` from `src/shared/protocol.ts`:
-`{screenWidth, screenHeight, registrySeed: [{key, value, type, data}], gpsPorts, traceApi}`.
+`{screenWidth, screenHeight, registrySeed: [{key, value, type, data}], gpsOutputs: [{device, protocol, sentences?}], gpsApi, traceApi}` (`gpsPorts: ["COM1:"]` is still read as
+NMEA outputs).
 
 ## Build and test
 

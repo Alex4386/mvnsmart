@@ -3,7 +3,7 @@
 use super::constants::*;
 use super::guest::{classify, fail, write_opt32, Target};
 use super::serial::{read_plan, read_step, ReadStep};
-use super::{path, SerialHandle};
+use super::SerialHandle;
 use crate::api::{ApiCall, ApiResult, ApiTable, WaitSpec};
 use crate::emu::Emu;
 use crate::{kernel, mem};
@@ -25,15 +25,10 @@ pub fn register(t: &mut ApiTable) {
     t.def(DLL, "WaitCommEvent", wait_comm_event);
 }
 
-/// True if `name` ("COMn:") carries the GPS stream under `gps_ports` (empty = every port).
-pub fn is_gps_port(gps_ports: &[String], name: &str) -> bool {
-    gps_ports.is_empty() || gps_ports.iter().any(|p| path::com_port_name(p).as_deref() == Some(name))
-}
-
-/// CreateFileW on "COMn:".
+/// CreateFileW on a serial device ("COMn:", or a GPS output device such as "GPD0:").
 pub fn open_port(emu: &mut Emu, c: &ApiCall, name: &str) -> ApiResult {
-    let gps = is_gps_port(&emu.cfg.gps_ports, name);
-    let id = emu.fs.serial.open(name, gps);
+    let stream = emu.cfg.gps.stream_for(name);
+    let id = emu.fs.serial.open(name, stream);
     let h = kernel::handle_alloc(emu, Box::new(SerialHandle { port: id }));
     c.set_last_error(emu, ERROR_SUCCESS);
     ApiResult::Ret(h)

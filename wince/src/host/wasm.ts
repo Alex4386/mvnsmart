@@ -1,5 +1,6 @@
 /** Loading wince.wasm and calling its exports (ARCHITECTURE.md "WASM ABI"). */
 import { LIST_INITIAL_CAP } from './constants';
+import type { GpsFix } from '../shared/protocol';
 import { callNeeded, fromUtf8, utf8 } from './structs';
 
 export interface WinceExports {
@@ -15,6 +16,18 @@ export interface WinceExports {
   wce_emu_pointer(emu: number, action: number, x: number, y: number): void;
   wce_emu_key(emu: number, down: number, vk: number, ch: number): void;
   wce_emu_push_gps(emu: number, ptr: number, len: number): void;
+  wce_emu_set_gps_fix(
+    emu: number,
+    hasFix: number,
+    timeMs: number,
+    lat: number,
+    lon: number,
+    alt: number,
+    speed: number,
+    heading: number,
+    accuracy: number,
+    satellites: number,
+  ): void;
   wce_emu_list(emu: number, pathPtr: number, pathLen: number, outPtr: number, outCap: number): number;
   wce_emu_stop(emu: number): void;
   wce_emu_free(emu: number): void;
@@ -33,6 +46,7 @@ export const REQUIRED_EXPORTS: ReadonlyArray<keyof WinceExports> = [
   'wce_emu_pointer',
   'wce_emu_key',
   'wce_emu_push_gps',
+  'wce_emu_set_gps_fix',
   'wce_emu_list',
   'wce_emu_stop',
   'wce_emu_free',
@@ -135,6 +149,17 @@ export class WasmApi {
 
   pushGps(emu: number, data: Uint8Array): void {
     this.withBytes(data, (p, l) => this.x.wce_emu_push_gps(emu, p, l));
+  }
+
+  /** wce_emu_set_gps_fix: null = no fix at `timeMs`; unknown values go as NaN (satellites as -1). */
+  setGpsFix(emu: number, fix: GpsFix | null, timeMs: number): void {
+    const n = (v: number | null | undefined) => (v === null || v === undefined || !Number.isFinite(v) ? NaN : v);
+    if (!fix) {
+      this.x.wce_emu_set_gps_fix(emu, 0, timeMs, NaN, NaN, NaN, NaN, NaN, NaN, -1);
+      return;
+    }
+    const sats = fix.satellites === undefined || !Number.isFinite(fix.satellites) ? -1 : Math.max(0, Math.floor(fix.satellites));
+    this.x.wce_emu_set_gps_fix(emu, 1, fix.time, fix.lat, fix.lon, n(fix.alt), n(fix.speed), n(fix.heading), n(fix.accuracy), sats);
   }
 
   /** wce_emu_list → the JSON text, or null if the directory does not exist. */

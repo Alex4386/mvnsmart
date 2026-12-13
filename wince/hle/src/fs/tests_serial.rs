@@ -1,20 +1,19 @@
 //! Serial / GPS tests: per-handle cursors, ring overrun, COMMTIMEOUTS planning and the retry decision.
 
-use super::comm_api::is_gps_port;
 use super::constants::*;
 use super::serial::*;
-use super::*;
 use crate::emu::Config;
 use crate::testing::fake_emu;
 
 #[test]
 fn per_handle_cursors() {
     let mut s = Serial::default();
-    let a = s.open("COM2:", true);
-    s.ring.push(b"$GPGGA,1*00\r\n");
-    let b = s.open("COM2:", true);
-    let other = s.open("COM1:", false);
-    s.ring.push(b"$GPRMC,2*00\r\n");
+    let gps = || Some("COM2:".to_string());
+    let a = s.open("COM2:", gps());
+    s.push("COM2:", b"$GPGGA,1*00\r\n");
+    let b = s.open("COM2:", gps());
+    let other = s.open("COM1:", None);
+    s.push("COM2:", b"$GPRMC,2*00\r\n");
     assert_eq!(s.available(a), Some(26));
     assert_eq!(s.available(b), Some(13));
     assert_eq!(s.available(other), Some(0));
@@ -32,10 +31,10 @@ fn per_handle_cursors() {
 #[test]
 fn ring_overrun() {
     let mut s = Serial::default();
-    let a = s.open("COM1:", true);
+    let a = s.open("COM1:", Some("COM1:".into()));
     let chunk = vec![b'x'; GPS_RING_CAPACITY / 2 + 1];
-    s.ring.push(&chunk);
-    s.ring.push(&chunk);
+    s.push("COM1:", &chunk);
+    s.push("COM1:", &chunk);
     assert_eq!(s.available(a), Some(GPS_RING_CAPACITY as u64));
     let got = s.read(a, usize::MAX);
     assert_eq!(got.len(), GPS_RING_CAPACITY);
@@ -80,20 +79,23 @@ fn retry_steps() {
 
 #[test]
 fn gps_port_selection() {
-    assert!(is_gps_port(&[], "COM4:"));
-    let ports = vec!["com2".to_string(), "COM7:".to_string()];
-    assert!(is_gps_port(&ports, "COM2:"));
-    assert!(is_gps_port(&ports, "COM7:"));
-    assert!(!is_gps_port(&ports, "COM1:"));
+    let any = crate::gps::GpsConfig::default();
+    assert!(any.stream_for("COM4:").is_some());
+    assert!(any.stream_for("GPD0:").is_none());
+    let cfg = crate::config_json::parse_config(br#"{"gpsPorts":["com2","COM7:"]}"#).unwrap().gps;
+    assert_eq!(cfg.stream_for("COM2:").as_deref(), Some("COM2:"));
+    assert!(cfg.stream_for("COM7:").is_some());
+    assert!(cfg.stream_for("COM1:").is_none());
 }
 
 #[test]
 fn push_reaches_open_ports_through_emu() {
     let (mut emu, _) = fake_emu(Config::default());
-    let early = emu.fs.serial.open("COM1:", true);
-    push_gps_data(&mut emu, b"$GPGSV");
-    let late = emu.fs.serial.open("COM1:", true);
-    push_gps_data(&mut emu, b"$GPVTG");
+    let stream = emu.cfg.gps.stream_for("COM1:");
+    let early = emu.fs.serial.open("COM1:", stream.clone());
+    emu.push_gps(b"$GPGSV");
+    let late = emu.fs.serial.open("COM1:", stream);
+    emu.push_gps(b"$GPVTG");
     assert_eq!(emu.fs.serial.read(early, 64), b"$GPGSV$GPVTG");
     assert_eq!(emu.fs.serial.read(late, 64), b"$GPVTG");
     assert_eq!(default_dcb()[4..8], CBR_4800.to_le_bytes());

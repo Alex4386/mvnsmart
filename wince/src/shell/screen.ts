@@ -12,6 +12,12 @@ export function zoomScale(zoom: ZoomOption, width: number, height: number, avail
   return s >= 1 ? Math.floor(s) : s;
 }
 
+/** The scale that fills the available area (full screen): fractional, keeps the aspect ratio. */
+export function fillScale(width: number, height: number, availW: number, availH: number): number {
+  if (width <= 0 || height <= 0 || availW <= 0 || availH <= 0) return 1;
+  return Math.min(availW / width, availH / height);
+}
+
 /** Maps a client position over an element showing the screen to a guest pixel, clamped to the screen. */
 export function mapPointer(
   clientX: number,

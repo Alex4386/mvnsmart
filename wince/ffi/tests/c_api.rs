@@ -181,6 +181,10 @@ fn table(h: &mut Host) -> WcePlatform {
         font_metrics: Some(t_metrics),
         font_glyph: Some(t_glyph),
         emit: Some(t_emit),
+        wave_open: None,
+        wave_write: None,
+        wave_reset: None,
+        wave_close: None,
     }
 }
 

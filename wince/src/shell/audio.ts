@@ -1,6 +1,7 @@
-/** Plays the worker's 'audio' messages with WebAudio. Main thread only. */
+/** Plays the worker's 'audio' (PlaySound) and 'wave' (waveOut stream) messages with WebAudio. Main thread only. */
 import type { FromWorker } from '../shared/protocol';
 import { WAVE_VOLUME_CHANNEL_MAX } from './constants';
+import { WaveStreams } from './wave-stream';
 
 type AudioMsg = Extract<FromWorker, { type: 'audio' }>;
 
@@ -23,6 +24,10 @@ export class AudioPlayer {
    */
   private current = new Map<number, number>();
   private nextToken = 1;
+  private readonly waves = new WaveStreams(() => {
+    const ctx = this.context();
+    return ctx && this.gain ? { ctx, dest: this.gain } : null;
+  });
 
   constructor(private readonly onError: (text: string) => void) {}
 
@@ -39,6 +44,10 @@ export class AudioPlayer {
     this.gain.gain.value = this.volume;
     this.gain.connect(this.ctx.destination);
     return this.ctx;
+  }
+
+  handleWave(msg: Extract<FromWorker, { type: 'wave' }>): void {
+    this.waves.handle(msg);
   }
 
   handle(msg: AudioMsg): void {
@@ -103,6 +112,7 @@ export class AudioPlayer {
 
   stop(id: number | null): void {
     if (id === null) {
+      this.waves.closeAll();
       for (const k of [...this.playing.keys()]) this.stopOne(k);
       this.current.clear();
     } else {

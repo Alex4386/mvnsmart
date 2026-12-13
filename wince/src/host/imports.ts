@@ -17,6 +17,11 @@ export interface HostServices {
   audioPlay(id: number, wav: Uint8Array, loop: boolean): void;
   audioStop(id: number | null): void;
   audioVolume(value: number): void;
+  /** waveOut streams: interleaved s16le PCM, played back to back. */
+  waveOpen(id: number, channels: number, rate: number): void;
+  waveWrite(id: number, pcm: Uint8Array): void;
+  waveReset(id: number): void;
+  waveClose(id: number): void;
   /** Called when the wasm imports something not in the table. */
   unknownImport(module: string, name: string): void;
 }
@@ -85,6 +90,10 @@ export function buildImports(s: HostServices, mem: () => WasmMem, module?: WebAs
     audio_play: (id, p, l, loop) => s.audioPlay(id >>> 0, mem().bytes(p, l), loop !== 0),
     audio_stop: (id) => s.audioStop(id === -1 ? null : id >>> 0),
     audio_volume: (v) => s.audioVolume(v >>> 0),
+    wave_open: (id, ch, rate) => s.waveOpen(id >>> 0, ch >>> 0, rate >>> 0),
+    wave_write: (id, p, l) => s.waveWrite(id >>> 0, mem().bytes(p, l)),
+    wave_reset: (id) => s.waveReset(id >>> 0),
+    wave_close: (id) => s.waveClose(id >>> 0),
 
     font_metrics: (fp, fl, h, w, it, out) => {
       const m = s.fonts.metrics(font(fp, fl, h, w, it));

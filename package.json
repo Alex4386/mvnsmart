@@ -8,11 +8,11 @@
 		"preview": "vite preview",
 		"deploy": "vite build && wrangler pages deploy dist",
 		"purgecache": "bash -c 'set -a && source .env.purgecache && curl -s -X POST \"https://api.cloudflare.com/client/v4/zones/$CLOUDFLARE_ZONE_ID/purge_cache\" -H \"Authorization: Bearer $CLOUDFLARE_API_TOKEN\" -H \"Content-Type: application/json\" -d \"{\\\"hosts\\\":[\\\"$PURGE_DOMAIN\\\"]}\"'",
-		"wince:dev": "vite --config wince/vite.config.ts",
-		"wince:build": "npm run wince:wasm && vite build --config wince/vite.config.ts",
-		"wince:test": "vitest run --config wince/vitest.config.ts",
-		"wince:check": "tsc -p wince/tsconfig.json",
-		"wince:wasm": "cargo build --release --target wasm32-unknown-unknown -p wince-ffi --manifest-path wince/Cargo.toml && node -e \"const fs=require('fs');fs.mkdirSync('wince/public',{recursive:true});fs.copyFileSync('wince/target/wasm32-unknown-unknown/release/wince_ffi.wasm','wince/public/wince.wasm')\" && node wince/ffi/tools/check-wasm.mjs wince/public/wince.wasm"
+		"wince:dev": "npm --prefix wince run dev",
+		"wince:build": "npm --prefix wince run build",
+		"wince:test": "npm --prefix wince test",
+		"wince:check": "npm --prefix wince run check",
+		"wince:wasm": "npm --prefix wince run wasm"
 	},
 	"dependencies": {
 		"clsx": "^2.1.1",

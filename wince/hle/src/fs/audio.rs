@@ -1,7 +1,9 @@
-//! Audio APIs: PlaySoundW (files, memory images and WAVE resources), waveOut volume, MessageBeep.
+//! Audio APIs: PlaySoundW/sndPlaySoundW (files, memory images and WAVE resources; ADPCM files are decoded to PCM
+//! for the host), waveOut volume, MessageBeep. Streaming waveOut is in wave_out_api.rs.
 
 use super::constants::*;
 use super::guest;
+use super::wave_format;
 use crate::api::{ApiCall, ApiResult, ApiTable, WaitSpec};
 use crate::emu::Emu;
 use crate::loader::{self, ResId};
@@ -26,6 +28,7 @@ impl Default for AudioState {
 
 pub fn register(t: &mut ApiTable) {
     t.def(DLL, "PlaySoundW", play_sound_w);
+    t.def(DLL, "sndPlaySoundW", snd_play_sound_w);
     t.def(DLL, "waveOutGetVolume", wave_out_get_volume);
     t.def(DLL, "waveOutSetVolume", wave_out_set_volume);
     t.def(DLL, "waveOutGetNumDevs", wave_out_get_num_devs);
@@ -100,13 +103,21 @@ fn load_sound(emu: &mut Emu, psz: u32, hmod: u32, flags: u32) -> Option<Vec<u8>>
 
 /// PlaySoundW(pszSound, hmod, fdwSound)
 fn play_sound_w(emu: &mut Emu, c: &mut ApiCall) -> ApiResult {
+    let (psz, hmod, flags) = (c.arg(emu, 0), c.arg(emu, 1), c.arg(emu, 2));
+    play(emu, c, psz, hmod, flags)
+}
+
+/// sndPlaySoundW(lpszSound, fuSound): PlaySoundW without a module (its SND_* flags are a subset).
+fn snd_play_sound_w(emu: &mut Emu, c: &mut ApiCall) -> ApiResult {
+    let (psz, flags) = (c.arg(emu, 0), c.arg(emu, 1));
+    play(emu, c, psz, 0, flags & !SND_RESOURCE_BIT)
+}
+
+fn play(emu: &mut Emu, c: &mut ApiCall, psz: u32, hmod: u32, flags: u32) -> ApiResult {
     if c.retry > 0 {
         // Woken after a synchronous sound finished.
         return ApiResult::Ret(1);
     }
-    let psz = c.arg(emu, 0);
-    let hmod = c.arg(emu, 1);
-    let flags = c.arg(emu, 2);
     if psz == 0 || flags & SND_PURGE != 0 {
         stop_current(emu);
         return ApiResult::Ret(1);
@@ -119,6 +130,8 @@ fn play_sound_w(emu: &mut Emu, c: &mut ApiCall) -> ApiResult {
         // No default sound exists to fall back on.
         return ApiResult::Ret(0);
     };
+    // Hosts play PCM WAVs; compressed ones are decoded here.
+    let wav = wave_format::playable_wav(&wav).unwrap_or(wav);
     let duration = wav_duration_ms(&wav).unwrap_or(0.0);
     let looping = flags & SND_LOOP != 0 && flags & SND_ASYNC != 0;
     stop_current(emu);

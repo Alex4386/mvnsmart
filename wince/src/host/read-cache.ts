@@ -7,22 +7,23 @@ import { READ_CACHE_BLOCK, READ_CACHE_MAX_BYTES, READ_CACHE_MAX_SPAN_BLOCKS } fr
 
 export type BlobReader = (blob: Blob, pos: number, len: number) => Uint8Array;
 
-export class BlockCache {
+/** Caches blocks of any source object (a Blob, or a remote zip entry); `reader` reads [pos, pos+len) of it. */
+export class BlockCache<S extends object = Blob> {
   /** Insertion order = recency (a hit is moved to the end). */
   private readonly blocks = new Map<string, Uint8Array>();
-  private readonly ids = new WeakMap<Blob, number>();
+  private readonly ids = new WeakMap<S, number>();
   private nextId = 1;
   private bytes = 0;
 
   constructor(
-    private readonly reader: BlobReader,
+    private readonly reader: (src: S, pos: number, len: number) => Uint8Array,
     private readonly blockSize = READ_CACHE_BLOCK,
     private readonly maxBytes = READ_CACHE_MAX_BYTES,
     private readonly maxSpan = READ_CACHE_MAX_SPAN_BLOCKS,
   ) {}
 
   /** Reads [pos, pos+len) of a blob of `size` bytes. The caller guarantees 0 <= pos < size and pos+len <= size. */
-  read(blob: Blob, size: number, pos: number, len: number): Uint8Array {
+  read(blob: S, size: number, pos: number, len: number): Uint8Array {
     const bs = this.blockSize;
     const first = Math.floor(pos / bs);
     const last = Math.floor((pos + len - 1) / bs);
@@ -56,7 +57,7 @@ export class BlockCache {
     this.bytes = 0;
   }
 
-  private idOf(blob: Blob): number {
+  private idOf(blob: S): number {
     let id = this.ids.get(blob);
     if (id === undefined) {
       id = this.nextId++;
@@ -65,7 +66,7 @@ export class BlockCache {
     return id;
   }
 
-  private block(id: number, blob: Blob, size: number, index: number): Uint8Array {
+  private block(id: number, blob: S, size: number, index: number): Uint8Array {
     const key = `${id}:${index}`;
     const hit = this.blocks.get(key);
     if (hit) {

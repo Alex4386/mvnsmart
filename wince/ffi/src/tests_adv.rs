@@ -12,7 +12,7 @@ fn config_accepts_nulls_as_defaults() {
     let c = parse_config(br#"{"screenWidth":null,"screenHeight":272,"registrySeed":null,"gpsPorts":null,"traceApi":null}"#)
         .unwrap();
     assert_eq!((c.screen_width, c.screen_height, c.trace_api), (320, 272, false));
-    assert!(c.registry_seed.is_empty() && c.gps_ports.is_empty());
+    assert!(c.registry_seed.is_empty() && c.gps.outputs.is_empty());
     // A seed without a value name (or with null) sets the key's default value.
     let c = parse_config(br#"{"registrySeed":[{"key":"HKEY_CURRENT_USER\\X","value":null,"type":"REG_SZ","data":"d"}]}"#)
         .unwrap();
@@ -124,6 +124,8 @@ fn platform_field_offsets() {
     assert_eq!(offset_of!(WcePlatform, present), 21 * w);
     assert_eq!(offset_of!(WcePlatform, font_glyph), 26 * w);
     assert_eq!(offset_of!(WcePlatform, emit), 27 * w);
+    assert_eq!(offset_of!(WcePlatform, wave_open), 28 * w);
+    assert_eq!(offset_of!(WcePlatform, wave_close), 31 * w);
 }
 
 /// Stat values a JS host can produce: sizes as doubles beyond 2^53, fractional, negative zero, infinities.

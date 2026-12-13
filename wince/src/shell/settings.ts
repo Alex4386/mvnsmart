@@ -1,9 +1,11 @@
 /** Shell settings: defaults, validation, conversion to EmulatorConfig and localStorage persistence. */
-import type { EmulatorConfig, RegistrySeedEntry } from '../shared/protocol';
+import type { EmulatorConfig, GpsOutput, RegistrySeedEntry } from '../shared/protocol';
 import type { GpsMode } from '../gps/controller';
 import { SEOUL_CITY_HALL } from '../gps/constants';
 import {
   COM_PORTS,
+  GPS_PROTOCOLS,
+  NMEA_SENTENCES,
   MAX_SCREEN_DIM,
   MIN_SCREEN_DIM,
   REG_TYPES,
@@ -21,8 +23,10 @@ export interface ShellSettings {
   resolution: string;
   customWidth: number;
   customHeight: number;
-  /** Empty = every COMn: port carries GPS. */
-  gpsPorts: string[];
+  /** Serial devices that carry GPS data. Empty = every COMn: port carries NMEA. */
+  gpsOutputs: GpsOutput[];
+  /** Provide gpsapi.dll (GPS Intermediate Driver). */
+  gpsApi: boolean;
   /** Raw JSON text of a RegistrySeedEntry[] (kept as typed so invalid drafts are not lost). */
   registrySeedText: string;
   traceApi: boolean;
@@ -39,7 +43,8 @@ export const DEFAULT_SETTINGS: ShellSettings = {
   resolution: RESOLUTION_PRESETS[0].id,
   customWidth: RESOLUTION_PRESETS[0].width,
   customHeight: RESOLUTION_PRESETS[0].height,
-  gpsPorts: [],
+  gpsOutputs: [],
+  gpsApi: false,
   registrySeedText: '[]',
   traceApi: false,
   zoom: 'fit',
@@ -124,6 +129,35 @@ export function validateRegistrySeed(text: string): SeedValidation {
   return errors.length ? { ok: false, errors } : { ok: true, entries };
 }
 
+/**
+ * A stream-driver name ("com2", "gpd0:") normalized to upper-case "XXXn:", or null when it is not one. Mirrors the
+ * HLE's rule so the shell rejects what the emulator would.
+ */
+export function normalizeGpsDevice(name: string): string | null {
+  const m = /^([A-Za-z]{3})(\d{1,3}):?$/.exec(name.trim());
+  return m ? `${m[1].toUpperCase()}${Number(m[2])}:` : null;
+}
+
+/** Keeps well-formed outputs (first one per device wins), normalizing device names and sentence lists. */
+export function sanitizeGpsOutputs(raw: unknown): GpsOutput[] {
+  if (!Array.isArray(raw)) return [];
+  const out: GpsOutput[] = [];
+  for (const r of raw) {
+    if (typeof r !== 'object' || r === null) continue;
+    const o = r as Record<string, unknown>;
+    const device = typeof o.device === 'string' ? normalizeGpsDevice(o.device) : null;
+    const protocol = GPS_PROTOCOLS.find((p) => p === o.protocol);
+    if (!device || !protocol || out.some((x) => x.device === device)) continue;
+    const item: GpsOutput = { device, protocol };
+    if (protocol === 'nmea' && Array.isArray(o.sentences)) {
+      const picked = NMEA_SENTENCES.filter((s) => (o.sentences as unknown[]).includes(s));
+      if (picked.length && picked.length < NMEA_SENTENCES.length) item.sentences = picked;
+    }
+    out.push(item);
+  }
+  return out;
+}
+
 export function toEmulatorConfig(s: ShellSettings): EmulatorConfig {
   const { width, height } = resolveResolution(s);
   const seed = validateRegistrySeed(s.registrySeedText);
@@ -131,25 +165,30 @@ export function toEmulatorConfig(s: ShellSettings): EmulatorConfig {
     screenWidth: width,
     screenHeight: height,
     registrySeed: seed.ok ? seed.entries : [],
-    gpsPorts: s.gpsPorts.filter((p) => COM_PORTS.includes(p)),
+    gpsOutputs: sanitizeGpsOutputs(s.gpsOutputs),
+    gpsApi: s.gpsApi,
     traceApi: s.traceApi,
   };
 }
 
 /** Merges stored JSON over the defaults, dropping fields of the wrong type. */
 export function sanitizeSettings(raw: unknown): ShellSettings {
-  const out: ShellSettings = { ...DEFAULT_SETTINGS, gpsPorts: [] };
+  const out: ShellSettings = { ...DEFAULT_SETTINGS, gpsOutputs: [] };
   if (typeof raw !== 'object' || raw === null) return out;
   const o = raw as Record<string, unknown>;
   const d = DEFAULT_SETTINGS as unknown as Record<string, unknown>;
   const w = out as unknown as Record<string, unknown>;
   for (const k of Object.keys(DEFAULT_SETTINGS)) {
     const v = o[k];
-    if (k === 'gpsPorts') {
-      if (Array.isArray(v)) out.gpsPorts = v.filter((p): p is string => typeof p === 'string' && COM_PORTS.includes(p));
+    if (k === 'gpsOutputs') {
+      out.gpsOutputs = sanitizeGpsOutputs(v);
     } else if (typeof v === typeof d[k] && (typeof v !== 'number' || Number.isFinite(v))) {
       w[k] = v;
     }
+  }
+  // Settings saved before outputs had protocols: each checked COM port carried NMEA.
+  if (!Array.isArray(o.gpsOutputs) && Array.isArray(o.gpsPorts)) {
+    out.gpsOutputs = sanitizeGpsOutputs(o.gpsPorts.map((device) => ({ device, protocol: 'nmea' })));
   }
   if (!ZOOM_OPTIONS.includes(out.zoom)) out.zoom = DEFAULT_SETTINGS.zoom;
   if (!['off', 'browser', 'sim'].includes(out.gpsMode)) out.gpsMode = DEFAULT_SETTINGS.gpsMode;

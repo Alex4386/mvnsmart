@@ -175,6 +175,12 @@ impl Platform for NativePlatform {
     fn audio_volume(&mut self, volume: u32) {
         eprintln!("[info] audio: volume L={:#06x} R={:#06x}", volume & 0xFFFF, volume >> 16);
     }
+    fn wave_open(&mut self, id: u32, channels: u32, rate: u32) {
+        eprintln!("[info] audio: waveOut stream {id} opened ({channels} ch, {rate} Hz; not played)");
+    }
+    fn wave_close(&mut self, id: u32) {
+        eprintln!("[info] audio: waveOut stream {id} closed");
+    }
     fn font_metrics(&mut self, font: &FontSpec) -> FontMetrics {
         self.fonts.metrics(font)
     }

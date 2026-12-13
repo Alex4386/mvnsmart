@@ -29,8 +29,8 @@ async function handle(msg: ToWorker): Promise<void> {
       return host.stop();
     case 'input':
       return host.input(msg.event);
-    case 'nmea':
-      return host.nmea(msg.data);
+    case 'gpsFix':
+      return host.gpsFix(msg.fix, msg.time);
     case 'setConfig':
       return host.setConfig(msg.config);
   }

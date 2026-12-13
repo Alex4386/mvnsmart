@@ -10,6 +10,17 @@ import { LOG_SOURCE_SHELL } from './constants';
 import { LogStore } from './log-store';
 import type { CollectedFolder } from './mount';
 import { nextMountPath } from './mount-paths';
+import {
+  loadProfiles,
+  profileFromSettings,
+  settingsFromProfile,
+  storeProfiles,
+  upsertProfile,
+  type Autorun,
+  type DeviceProfile,
+  type ProfileMount,
+  type SavedProfile,
+} from './profiles';
 import { loadSettings, resolveResolution, saveSettings, toEmulatorConfig, type ShellSettings } from './settings';
 import { createEmulatorWorker, wasmUrl } from './worker-factory';
 
@@ -22,6 +33,24 @@ export interface MountInfo {
   status: 'mounting' | 'mounted' | 'failed';
   persistent: boolean;
   note?: string;
+  /** Archive URL it was read from (kept when the setup is saved as a profile). */
+  url?: string;
+}
+
+/** The profile applied last: its mounts and autorun drive what happens next. */
+export interface ActiveProfile {
+  /** Saved profile id, or null for an imported or found one that was not saved. */
+  id: string | null;
+  name: string;
+  mounts: ProfileMount[];
+  autorun: Autorun | null;
+  /**
+   * Profile mount paths still waiting for a folder or archive the user picks (the next mounts go there, in order).
+   * Mounts with an archive URL are not listed: the caller mounts them.
+   */
+  pending: string[];
+  /** Run the autorun program once every profile mount is ready. */
+  autorunArmed: boolean;
 }
 
 export interface ExitReport {
@@ -52,6 +81,9 @@ export interface ShellState {
   frameFallback: boolean;
   /** Bumped whenever the guest file system may have changed (explorer windows refresh). */
   fsVersion: number;
+  profile: ActiveProfile | null;
+  /** Saved profiles (localStorage). */
+  profiles: SavedProfile[];
 }
 
 export class ShellController {
@@ -77,8 +109,10 @@ export class ShellController {
       screen: resolveResolution(settings),
       frameFallback: false,
       fsVersion: 0,
+      profile: null,
+      profiles: loadProfiles(),
     };
-    this.gps = new GpsController((nmea) => this.client?.nmea(nmea));
+    this.gps = new GpsController((fix, time) => this.client?.gpsFix(fix, time));
     this.applyGpsSettings(settings);
   }
 
@@ -112,6 +146,7 @@ export class ShellController {
     switch (m.type) {
       case 'ready':
         this.set({ phase: this.state.running ? 'running' : 'ready', initError: null });
+        this.maybeAutorun();
         break;
       case 'initError':
         this.set({ phase: 'error', initError: m.message });
@@ -122,14 +157,20 @@ export class ShellController {
       case 'logs':
         for (const l of m.lines) this.logs.add(l.level, l.source, l.text, l.time);
         break;
-      case 'mounted':
+      case 'mounted': {
+        const p = this.state.profile;
+        // A failed profile mount goes back to waiting for a folder.
+        const back = !m.ok && p?.mounts.some((x) => x.cePath === m.cePath) && !p.pending.includes(m.cePath);
         this.set({
+          profile: back && p ? { ...p, pending: [m.cePath, ...p.pending] } : p,
           mounts: this.state.mounts.map((x) =>
             x.cePath === m.cePath ? { ...x, status: m.ok ? 'mounted' : 'failed', persistent: m.persistent, note: m.error } : x,
           ),
           fsVersion: this.state.fsVersion + 1,
         });
+        this.maybeAutorun();
         break;
+      }
       case 'state':
         this.onState(m);
         break;
@@ -142,6 +183,9 @@ export class ShellController {
         break;
       case 'audio':
         this.audio.handle(m);
+        break;
+      case 'wave':
+        this.audio.handleWave(m);
         break;
       case 'stats':
         this.set({ stats: { ...this.state.stats, mips: m.mips, fps: m.frames, apiCalls: m.apiCalls } });
@@ -201,12 +245,23 @@ export class ShellController {
     this.set({ lastExit: null });
   }
 
-  /** Mounts a collected folder at the next free storage-card path. */
-  mountFolder(folder: CollectedFolder): string {
-    const cePath = nextMountPath(this.state.mounts.map((m) => m.cePath));
+  /**
+   * Mounts a collected folder at `at`, else at the first profile mount still waiting, else at the next free
+   * storage-card path. `url` records the archive URL it came from.
+   */
+  mountFolder(folder: CollectedFolder, opts: { at?: string; url?: string } = {}): string {
+    const p = this.state.profile;
+    const cePath = opts.at ?? p?.pending[0] ?? nextMountPath(this.state.mounts.map((m) => m.cePath));
     const spec: MountSpec = { cePath, files: folder.files, dirs: folder.dirs, overlayKey: folder.name };
     this.client?.mount(spec);
-    this.set({ mounts: [...this.state.mounts, { cePath, name: folder.name, files: folder.files.length, status: 'mounting', persistent: false }] });
+    const lower = cePath.toLowerCase();
+    this.set({
+      mounts: [
+        ...this.state.mounts.filter((m) => m.cePath.toLowerCase() !== lower),
+        { cePath, name: folder.name, files: folder.files.length, status: 'mounting', persistent: false, url: opts.url },
+      ],
+      profile: p ? { ...p, pending: p.pending.filter((x) => x.toLowerCase() !== lower) } : p,
+    });
     this.log('info', LOG_SOURCE_SHELL, `Mounting "${folder.name}" (${folder.files.length} files) at ${cePath}`);
     return cePath;
   }
@@ -214,7 +269,105 @@ export class ShellController {
   unmount(cePath: string): void {
     if (this.state.running) return;
     this.client?.unmount(cePath);
-    this.set({ mounts: this.state.mounts.filter((m) => m.cePath !== cePath), fsVersion: this.state.fsVersion + 1 });
+    const p = this.state.profile;
+    // Unmounting a profile mount makes it wait for a folder again.
+    const back = p?.mounts.some((x) => x.cePath === cePath) && !p.pending.includes(cePath);
+    this.set({
+      mounts: this.state.mounts.filter((m) => m.cePath !== cePath),
+      fsVersion: this.state.fsVersion + 1,
+      profile: back && p ? { ...p, pending: [...p.pending, cePath] } : p,
+    });
+  }
+
+  // ── Profiles ──
+
+  /**
+   * Applies a profile: its device settings now (the worker takes them when idle, else at the next run), its mounts
+   * as paths waiting for folders, and its autorun once they are ready. Returns the mounts with an archive URL, which
+   * the caller mounts (they need the archive reader and its progress UI).
+   */
+  applyProfile(profile: DeviceProfile, meta: { id?: string | null; name?: string } = {}): ProfileMount[] {
+    this.updateSettings(settingsFromProfile(profile));
+    const mounted = new Set(this.state.mounts.filter((m) => m.status !== 'failed').map((m) => m.cePath.toLowerCase()));
+    const mounts = profile.mounts ?? [];
+    const name = meta.name ?? profile.name ?? 'Profile';
+    this.set({
+      profile: {
+        id: meta.id ?? null,
+        name,
+        mounts,
+        autorun: profile.autorun ?? null,
+        pending: mounts.filter((m) => !m.url && !mounted.has(m.cePath.toLowerCase())).map((m) => m.cePath),
+        autorunArmed: !!profile.autorun,
+      },
+    });
+    this.log('info', LOG_SOURCE_SHELL, `Applied profile "${name}"`);
+    this.maybeAutorun();
+    return mounts.filter((m) => m.url && !mounted.has(m.cePath.toLowerCase()));
+  }
+
+  /** Forgets the active profile (its settings stay). */
+  clearProfile(): void {
+    this.set({ profile: null });
+  }
+
+  /** The current setup as a profile: settings, the mounts (archive URLs kept) and the autorun. */
+  currentProfile(name?: string, autorun?: Autorun | null): DeviceProfile {
+    const p = this.state.profile;
+    const mounts: ProfileMount[] = this.state.mounts
+      .filter((m) => m.status !== 'failed')
+      .map((m) => {
+        const prev = p?.mounts.find((x) => x.cePath.toLowerCase() === m.cePath.toLowerCase());
+        const out: ProfileMount = { cePath: m.cePath };
+        if (prev?.hostDir) out.hostDir = prev.hostDir;
+        if (m.url ?? prev?.url) out.url = m.url ?? prev?.url;
+        return out;
+      });
+    for (const m of p?.mounts ?? []) {
+      if (!mounts.some((x) => x.cePath.toLowerCase() === m.cePath.toLowerCase())) mounts.push(m);
+    }
+    return profileFromSettings(this.state.settings, { name: name ?? p?.name, mounts, autorun: autorun === undefined ? p?.autorun : autorun });
+  }
+
+  /** Saves a profile under `name` (replacing one with the same name) and makes it the active one when `activate`. */
+  saveProfile(name: string, profile: DeviceProfile, activate = false): SavedProfile {
+    const { list, saved } = upsertProfile(this.state.profiles, name, profile, Date.now());
+    storeProfiles(list);
+    const p = this.state.profile;
+    this.set({ profiles: list, profile: activate && p ? { ...p, id: saved.id, name: saved.name, autorun: saved.profile.autorun ?? null } : p });
+    return saved;
+  }
+
+  renameProfile(id: string, name: string): void {
+    const trimmed = name.trim();
+    if (!trimmed) return;
+    const list = this.state.profiles.map((x) => (x.id === id ? { ...x, name: trimmed, profile: { ...x.profile, name: trimmed } } : x));
+    storeProfiles(list);
+    const p = this.state.profile;
+    this.set({ profiles: list, profile: p?.id === id ? { ...p, name: trimmed } : p });
+  }
+
+  deleteProfile(id: string): void {
+    const list = this.state.profiles.filter((x) => x.id !== id);
+    storeProfiles(list);
+    const p = this.state.profile;
+    this.set({ profiles: list, profile: p?.id === id ? { ...p, id: null } : p });
+  }
+
+  /** Runs the active profile's autorun program. */
+  runAutorun(): void {
+    const a = this.state.profile?.autorun;
+    if (a) this.run(a.exe, a.args);
+  }
+
+  /** Starts the armed autorun once the emulator is idle and every profile mount (archive URLs too) is mounted. */
+  private maybeAutorun(): void {
+    const p = this.state.profile;
+    if (!p?.autorunArmed || !p.autorun || this.state.phase !== 'ready' || p.pending.length) return;
+    const ready = (path: string) => this.state.mounts.some((m) => m.status === 'mounted' && m.cePath.toLowerCase() === path.toLowerCase());
+    if (!p.mounts.every((m) => ready(m.cePath))) return;
+    this.set({ profile: { ...p, autorunArmed: false } });
+    this.run(p.autorun.exe, p.autorun.args);
   }
 
   updateSettings(patch: Partial<ShellSettings>): void {

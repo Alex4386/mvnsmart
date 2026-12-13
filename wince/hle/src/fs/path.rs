@@ -141,6 +141,31 @@ pub fn com_port_name(path: &str) -> Option<String> {
     Some(format!("COM{n}:"))
 }
 
+/// A stream-driver name ("XXXn:", "\\XXXn:", "\\$device\\XXXn") normalized to upper-case "XXXn:". Without the
+/// $device prefix the colon is required, so plain file names never match.
+pub fn device_name(path: &str) -> Option<String> {
+    let mut s = path.trim();
+    let mut dev_prefix = false;
+    for pre in ["\\$device\\", "$device\\", "\\\\.\\", "\\"] {
+        if s.len() >= pre.len() && s[..pre.len()].eq_ignore_ascii_case(pre) {
+            dev_prefix = pre.contains("device");
+            s = &s[pre.len()..];
+            break;
+        }
+    }
+    let body = match s.strip_suffix(':') {
+        Some(b) => b,
+        None if dev_prefix => s,
+        None => return None,
+    };
+    let b = body.as_bytes();
+    if b.len() < 4 || !b[..3].iter().all(u8::is_ascii_alphabetic) || !b[3..].iter().all(u8::is_ascii_digit) {
+        return None;
+    }
+    let n: u32 = body[3..].parse().ok()?;
+    Some(format!("{}{n}:", body[..3].to_ascii_uppercase()))
+}
+
 /// Other stream-driver names ("XXXn:"), which we do not provide.
 pub fn is_device_name(path: &str) -> bool {
     let s = path.trim_start_matches('\\');

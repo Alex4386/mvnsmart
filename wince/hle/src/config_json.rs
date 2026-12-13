@@ -1,10 +1,11 @@
 //! `EmulatorConfig` (wince/src/shared/protocol.ts) JSON -> `Config`. The same document is a device profile
-//! (`wince-profile.json`): screen size, registry seed and GPS ports of a device.
+//! (`wince-profile.json`): screen size, registry seed and GPS outputs of a device.
 //! Every field is optional; missing ones take `Config::default()` values.
 
 use serde::Deserialize;
 use serde_json::Value;
 use crate::emu::{Config, RegSeed, RegSeedData};
+use crate::gps::{self, nmea::Sentence, GpsConfig, Output, Protocol};
 
 /// Every field may be missing or null (a `Partial<EmulatorConfig>` from JS); both mean "default".
 #[derive(Deserialize, Default)]
@@ -13,8 +14,23 @@ struct ConfigJson {
     screen_width: Option<u32>,
     screen_height: Option<u32>,
     registry_seed: Option<Vec<SeedJson>>,
+    /// Legacy: COM ports that carry NMEA. Ignored when gpsOutputs is given.
     gps_ports: Option<Vec<String>>,
+    gps_outputs: Option<Vec<OutputJson>>,
+    gps_api: Option<bool>,
     trace_api: Option<bool>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct OutputJson {
+    device: String,
+    /// "nmea" (default), "sirf" or "ubx".
+    #[serde(default)]
+    protocol: Option<String>,
+    /// NMEA only: sentence types to send ("RMC", "GGA", "GSA", "GSV", "VTG"); missing = all.
+    #[serde(default)]
+    sentences: Option<Vec<String>>,
 }
 
 #[derive(Deserialize)]
@@ -49,7 +65,7 @@ pub fn parse_config(json: &[u8]) -> Result<Config, String> {
     if cfg.screen_width == 0 || cfg.screen_height == 0 || cfg.screen_width > 4096 || cfg.screen_height > 4096 {
         return Err(format!("config: bad screen size {}x{}", cfg.screen_width, cfg.screen_height));
     }
-    cfg.gps_ports = j.gps_ports.unwrap_or_default();
+    cfg.gps = gps_config(j.gps_outputs, j.gps_ports.unwrap_or_default(), j.gps_api.unwrap_or(false))?;
     cfg.trace_api = j.trace_api.unwrap_or(false);
     for s in j.registry_seed.unwrap_or_default() {
         let value = s.value.unwrap_or_default();
@@ -60,6 +76,41 @@ pub fn parse_config(json: &[u8]) -> Result<Config, String> {
         cfg.registry_seed.push(RegSeed { key: s.key, value, data });
     }
     Ok(cfg)
+}
+
+fn gps_config(outputs: Option<Vec<OutputJson>>, ports: Vec<String>, api: bool) -> Result<GpsConfig, String> {
+    let device = |d: &str| gps::normalize_device(d).ok_or_else(|| format!("config: GPS device {d:?} is not a device name like \"COM2:\" or \"GPD0:\""));
+    let mut out: Vec<Output> = Vec::new();
+    match outputs {
+        Some(list) => {
+            for o in list {
+                let dev = device(&o.device)?;
+                let protocol = match o.protocol.as_deref().map(str::to_ascii_lowercase).as_deref() {
+                    None | Some("nmea") => Protocol::Nmea {
+                        sentences: o
+                            .sentences
+                            .unwrap_or_default()
+                            .iter()
+                            .map(|s| Sentence::parse(s).ok_or_else(|| format!("config: unknown NMEA sentence {s:?}")))
+                            .collect::<Result<_, _>>()?,
+                    },
+                    Some("sirf") => Protocol::Sirf,
+                    Some("ubx") => Protocol::Ubx,
+                    Some(p) => return Err(format!("config: unknown GPS protocol {p:?} (nmea, sirf or ubx)")),
+                };
+                if out.iter().any(|x| x.device == dev) {
+                    return Err(format!("config: GPS device {dev} is listed twice"));
+                }
+                out.push(Output { device: dev, protocol });
+            }
+        }
+        None => {
+            for p in ports {
+                out.push(Output { device: device(&p)?, protocol: Protocol::Nmea { sentences: Vec::new() } });
+            }
+        }
+    }
+    Ok(GpsConfig { outputs: out, api })
 }
 
 fn seed_data(ty: &str, data: &Value) -> Result<RegSeedData, String> {
