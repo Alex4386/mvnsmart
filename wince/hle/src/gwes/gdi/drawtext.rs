@@ -161,13 +161,17 @@ pub fn draw_text(emu: &mut Emu, hdc: u32, text: &str, r: &mut Rect, format: u32)
     }
     let f: FontInfo = dc_font(emu, hdc);
     let chars: Vec<char> = text.chars().collect();
-    let tab = if format & DT_TABSTOP != 0 { ((format >> 8) & 0xFF) as i32 } else { DT_DEFAULT_TABSTOP } * f.m.avg_char_width;
+    // With DT_TABSTOP, bits 8..15 are the tab width in characters, not DT_NOCLIP/DT_CALCRECT/DT_NOPREFIX/... flags.
+    let (format, tab_chars) =
+        if format & DT_TABSTOP != 0 { (format & !DT_TABSTOP_BITS, ((format & DT_TABSTOP_BITS) >> 8) as i32) } else { (format, DT_DEFAULT_TABSTOP) };
+    let tab = tab_chars * f.m.avg_char_width;
     let width = r.width();
     let mut lines = layout(&chars, format, width, tab, &mut |c: &[char]| advances(emu, &f, c));
     if format & DT_END_ELLIPSIS != 0 && format & DT_CALCRECT == 0 {
+        // Every line that does not fit is shortened (lines are laid out independently).
         let dots = advances(emu, &f, &['.', '.', '.']);
-        if let Some(last) = lines.last_mut() {
-            end_ellipsis(last, width, &dots);
+        for l in &mut lines {
+            end_ellipsis(l, width, &dots);
         }
     }
     // DT_EXTERNALLEADING would add tmExternalLeading, which is 0 for every font we report.

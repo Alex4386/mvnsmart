@@ -2,6 +2,8 @@
 //! GDI-owned (host) bitmaps, so they do not depend on guest memory.
 
 mod api;
+mod audit;
+mod audit2;
 mod dib;
 mod emu;
 mod emu2;

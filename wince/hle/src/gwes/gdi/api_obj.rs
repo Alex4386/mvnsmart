@@ -147,6 +147,15 @@ fn get_object_w(emu: &mut Emu, c: &mut ApiCall) -> ApiResult {
     if out == 0 {
         return ApiResult::Ret(bytes.len() as u32);
     }
+    // BITMAP and LOGPEN are all-or-nothing; other structures are truncated to the buffer.
+    let min = match emu.gdi.obj(h) {
+        Some(GdiObj::Bitmap(_)) => SIZEOF_BITMAP,
+        Some(GdiObj::Pen(_)) => SIZEOF_LOGPEN,
+        _ => 0,
+    };
+    if (cb as i32) < 0 || (cb as i32) < min as i32 {
+        return ApiResult::Ret(0);
+    }
     let n = bytes.len().min(cb as usize);
     mem::write(emu, out, &bytes[..n]);
     ApiResult::Ret(n as u32)

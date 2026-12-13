@@ -70,12 +70,26 @@ pub fn resolve_font(emu: &mut Emu, lf: &LogFont) -> FontInfo {
     } else if lf.height > 0 {
         mk(lf.height)
     } else {
-        let ch = -lf.height;
+        // Character height = cell - internal leading. Estimate the cell proportionally, then pick the neighbouring
+        // cell height whose character height is closest to |lfHeight| (host leading is rounded per size).
+        let ch = lf.height.saturating_neg();
         let probe = metrics(emu, &mk(ch));
         let cell = probe.ascent + probe.descent;
-        // Scale so that cell - internal leading == ch.
         let char_h = cell - probe.internal_leading;
-        if probe.internal_leading > 0 && char_h > 0 { mk((ch * cell + char_h / 2) / char_h) } else { mk(ch) }
+        if probe.internal_leading > 0 && char_h > 0 {
+            let est = ((ch as i64 * cell as i64 + char_h as i64 / 2) / char_h as i64) as i32;
+            let mut best = (i32::MAX, est);
+            for h in (est - FONT_SIZE_SEARCH).max(ch)..=est + FONT_SIZE_SEARCH {
+                let m = metrics(emu, &mk(h));
+                let err = (m.ascent + m.descent - m.internal_leading - ch).abs();
+                if err < best.0 {
+                    best = (err, h);
+                }
+            }
+            mk(best.1)
+        } else {
+            mk(ch)
+        }
     };
     let m = metrics(emu, &spec);
     FontInfo { spec, m, underline: lf.underline != 0, strikeout: lf.strikeout != 0, lf: lf.clone() }
@@ -149,7 +163,13 @@ pub fn text_out(emu: &mut Emu, hdc: u32, x: i32, y: i32, run: &Run, align: u32, 
         TA_BOTTOM => y - height,
         _ => y,
     };
-    let glyphs: Vec<Option<Rc<Glyph>>> = run.chars.iter().map(|&c| glyph(emu, &f.spec, c)).collect();
+    // Blanks and control characters without a host glyph leave their advance empty instead of drawing a box.
+    let blank = Rc::new(Glyph::default());
+    let glyphs: Vec<Option<Rc<Glyph>>> = run
+        .chars
+        .iter()
+        .map(|&c| glyph(emu, &f.spec, c).or_else(|| (c.is_whitespace() || c.is_control()).then(|| blank.clone())))
+        .collect();
     render(emu, &t, &f, left, top, &adv, &glyphs, run.underline_at, opaque_rect, clip_rect);
     width
 }

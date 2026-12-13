@@ -66,7 +66,8 @@ fn draw_text_w(emu: &mut Emu, c: &mut ApiCall) -> ApiResult {
     let text: String = if n < 0 { mem::wstr(emu, ps, None) } else { read_chars(emu, ps, n as u32).into_iter().collect() };
     let mut r = Rect::read(emu, prc);
     let h = drawtext::draw_text(emu, hdc, &text, &mut r, fmt);
-    if fmt & DT_CALCRECT != 0 {
+    // Under DT_TABSTOP the DT_CALCRECT bit is part of the tab width.
+    if fmt & DT_CALCRECT != 0 && fmt & DT_TABSTOP == 0 {
         r.write(emu, prc);
     }
     ApiResult::Ret(h as u32)

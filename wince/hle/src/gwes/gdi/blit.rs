@@ -165,9 +165,10 @@ pub fn dib_to_device(emu: &mut Emu, hdc: u32, dst: SRect, info: &DibInfo, bits: 
         }
     }
     let all = opaque.iter().all(|&o| o);
+    // There is no source DC: a monochrome destination maps the *destination* DC's background colour to 1.
     let s = Source {
         img: Img { w, h, px, opaque: (!all).then_some(opaque) },
-        fmt: SrcFmt { fmt: info.fmt.clone(), mono_ddb: false, bk_color: 0xFFFFFF },
+        fmt: SrcFmt { fmt: info.fmt.clone(), mono_ddb: false, bk_color: t.bk_color },
     };
     // DIB rows are stored bottom-up; the mirror flags are relative to the top-down image built above.
     put(emu, &t, &dn, s, dmx != smx, dmy != smy, rop)

@@ -4,7 +4,7 @@ use super::constants::*;
 use super::ctx::with_bitmap;
 use super::dib::{parse_bitmapinfo, parse_bmp_file, take_bits, u32_at, DibInfo};
 use super::objects::{Bitmap, Bits, GdiObj, Icon};
-use super::pixfmt::PixFmt;
+use super::pixfmt::{nearest, PixFmt};
 use super::surface::{get_px, Surf, SurfDesc};
 use crate::emu::Emu;
 use crate::loader::{self, ResId};
@@ -46,8 +46,25 @@ pub fn bitmap_from_dib(emu: &mut Emu, info: &DibInfo, bits: &[u8], dib_section: 
     if dib_section {
         return create_dib_section(emu, info, Some(bits)).map(|(h, _)| h);
     }
-    let data = take_bits(bits, info.image_len());
-    Some(create_owned(emu, info.desc(), Some(&data)))
+    let mut data = take_bits(bits, info.image_len());
+    let mut desc = info.desc();
+    if info.bpp == 1 {
+        mono_from_table(&info.fmt.palette, &mut data);
+        desc.fmt = PixFmt::mono();
+    }
+    Some(create_owned(emu, desc, Some(&data)))
+}
+
+/// A 1bpp DIB becoming a monochrome DDB: each colour-table entry maps to the nearest of black (0) and white (1),
+/// so a (white, black) table inverts the bits and a table of two dark or two light colours gives a solid bitmap.
+pub fn mono_from_table(table: &[u32], bits: &mut [u8]) {
+    let white = |i: usize| nearest(&[0x000000, 0xFFFFFF], table.get(i).copied().unwrap_or(0), 1) == 1;
+    match (white(0), white(1)) {
+        (false, true) => {}
+        (true, false) => bits.iter_mut().for_each(|b| *b = !*b),
+        (false, false) => bits.fill(0),
+        (true, true) => bits.fill(0xFF),
+    }
 }
 
 /// A packed DIB (BITMAPINFO followed by the bits), as stored in RT_BITMAP resources.

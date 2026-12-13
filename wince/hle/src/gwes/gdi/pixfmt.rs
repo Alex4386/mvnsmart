@@ -21,16 +21,20 @@ impl Chan {
     fn max(&self) -> u32 {
         if self.bits >= 32 { u32::MAX } else { (1u32 << self.bits) - 1 }
     }
+    /// An 8-bit channel value to this channel. Narrower channels keep the top bits (truncation), as Windows and the
+    /// CE display drivers do, so a COLORREF maps to the same RGB565 value an application computes with
+    /// `(r >> 3) << 11 | ...` (colour keys of TransparentImage depend on that). Wider channels replicate the bits.
     #[inline]
     pub fn pack(&self, c8: u32) -> u32 {
-        if self.bits == 0 {
-            return 0;
+        let c8 = c8 & 0xFF;
+        match self.bits {
+            0 => 0,
+            1..=8 => (c8 >> (8 - self.bits)) << self.shift,
+            _ => {
+                let m = self.max() as u64;
+                (((c8 as u64 * m + 127) / 255) as u32) << self.shift
+            }
         }
-        if self.bits == 8 {
-            return c8 << self.shift;
-        }
-        let m = self.max();
-        ((c8 * m + 127) / 255) << self.shift
     }
     #[inline]
     pub fn unpack(&self, v: u32) -> u32 {
@@ -43,7 +47,7 @@ impl Chan {
             8 => x,
             5 => (x << 3) | (x >> 2),
             6 => (x << 2) | (x >> 4),
-            _ => (x * 255 + m / 2) / m,
+            _ => ((x as u64 * 255 + m as u64 / 2) / m as u64) as u32,
         }
     }
     pub fn mask(&self) -> u32 {

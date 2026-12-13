@@ -136,6 +136,9 @@ pub const TMPF_VECTOR: u8 = 0x02;
 pub const TMPF_TRUETYPE: u8 = 0x04;
 /// Cell height of the system font when LOGFONT.lfHeight is 0 (assumption: CE default UI font, ~9pt at 96 dpi).
 pub const DEFAULT_FONT_HEIGHT: i32 = 16;
+/// Cell heights tried on each side of the proportional estimate when matching a negative lfHeight (implementation
+/// tuning, not an SDK value).
+pub const FONT_SIZE_SEARCH: i32 = 3;
 
 // ── Text ──
 pub const ETO_OPAQUE: u32 = 0x0002;
@@ -162,6 +165,8 @@ pub const DT_CALCRECT: u32 = 0x0000_0400;
 pub const DT_NOPREFIX: u32 = 0x0000_0800;
 pub const DT_END_ELLIPSIS: u32 = 0x0000_8000;
 pub const DT_HIDEPREFIX: u32 = 0x0010_0000;
+/// With DT_TABSTOP: the tab width in characters lives in bits 8..15 of the format (winuser.h).
+pub const DT_TABSTOP_BITS: u32 = 0x0000_FF00;
 /// Default tab width in average characters.
 pub const DT_DEFAULT_TABSTOP: i32 = 8;
 
