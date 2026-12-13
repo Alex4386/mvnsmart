@@ -100,6 +100,10 @@ pub fn api_send_message(emu: &mut Emu, c: &mut ApiCall) -> ApiResult {
         }
     }
     let (h, m, w, l) = (c.arg(emu, 0), c.arg(emu, 1), c.arg(emu, 2), c.arg(emu, 3));
+    if h == HWND_BROADCAST {
+        broadcast(emu, tid, m, w, l);
+        return ApiResult::Ret(1);
+    }
     let Some(target) = tree::win(&emu.user, h).map(|w| w.tid) else {
         c.set_last_error(emu, ERROR_INVALID_WINDOW_HANDLE);
         return ApiResult::Ret(0);
@@ -114,6 +118,20 @@ pub fn api_send_message(emu: &mut Emu, c: &mut ApiCall) -> ApiResult {
     emu.user.replies.insert(id, None);
     emu.user.pending_sends.entry(tid).or_default().push(id);
     block_on_reply(id, tid)
+}
+
+/// SendMessageW(HWND_BROADCAST): every top-level window. The caller's own windows are called directly; windows of
+/// other threads get the message queued without waiting for them (SendNotifyMessage semantics).
+fn broadcast(emu: &mut Emu, tid: ThreadId, m: u32, w: u32, l: u32) {
+    for h in emu.user.top_level.clone() {
+        let Some(target) = tree::win(&emu.user, h).filter(|x| !x.destroying).map(|x| x.tid) else { continue };
+        if target == tid {
+            wndproc::send(emu, h, m, w, l);
+        } else {
+            let msg = Msg { hwnd: h, msg: m, wparam: w, lparam: l, time: timer::now_tick(emu), pt: emu.user.cursor_pos };
+            queue::queue(&mut emu.user, target).sent.push_back(SentMsg { id: 0, msg });
+        }
+    }
 }
 
 fn block_on_reply(id: u32, tid: ThreadId) -> ApiResult {

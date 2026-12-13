@@ -45,8 +45,14 @@ pub fn show(emu: &mut Emu, hwnd: u32, visible: bool, activate: bool) {
             repaint_all(emu, hwnd);
         } else {
             w.style &= !WS_VISIBLE;
+            let parent = w.parent;
             if parent_visible {
                 paint::expose(emu, old_rect);
+            }
+            // A hidden child cannot keep the keyboard focus: it moves to the parent (Windows/Wine ShowWindow).
+            let f = emu.user.focus;
+            if !top && f != 0 && (f == hwnd || tree::is_child(&emu.user, hwnd, f)) {
+                focus::set_focus(emu, parent);
             }
             if top && emu.user.active == hwnd {
                 focus::activate_next(emu, hwnd);

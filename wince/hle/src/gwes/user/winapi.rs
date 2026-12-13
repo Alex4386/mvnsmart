@@ -306,7 +306,8 @@ pub fn find_window(u: &UserState, class: Option<&ClassRef>, title: Option<&str>)
                 continue;
             }
         }
-        if title.is_some_and(|t| t != w.text) {
+        // Window names compare case-insensitively, like class names.
+        if title.is_some_and(|t| t != w.text && t.to_lowercase() != w.text.to_lowercase()) {
             continue;
         }
         return h;

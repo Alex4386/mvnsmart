@@ -88,6 +88,12 @@ pub fn inject(emu: &mut Emu, ev: InputEvent) {
                 PointerAction::Move => {}
             }
             let Some((hwnd, hit)) = route_pointer(&emu.user, pt) else { return };
+            // A disabled window gets no pointer input (the press is eaten, as Windows does), unless it holds the
+            // capture or tracks a non-client element.
+            let tracked = emu.user.nc_track.is_some() || (emu.user.capture != 0 && emu.user.capture == hwnd);
+            if !tracked && !tree::is_enabled(&emu.user, hwnd) {
+                return;
+            }
             let nc = emu.user.nc_track.is_some() || (hit != HTCLIENT && emu.user.capture == 0);
             if nc {
                 let msg = match action {

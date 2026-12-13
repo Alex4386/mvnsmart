@@ -170,7 +170,7 @@ fn message_retrieval_order() {
     assert!(next_message(&mut e, T1, Filter::any(), false).is_none());
     timer::tick(&mut e, 1010.0);
     assert_eq!(next_message(&mut e, T1, Filter::any(), true).map(|m| (m.msg, m.wparam)), Some((WM_TIMER, 7)));
-    assert!(timer::kill_timer(&mut e, a, 7));
+    assert!(timer::kill_timer(&mut e, T1, a, 7));
     assert_eq!(timer::next_due(&mut e), f64::INFINITY);
 }
 

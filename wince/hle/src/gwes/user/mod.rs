@@ -39,6 +39,8 @@ mod wndproc;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_audit;
 
 use types::*;
 

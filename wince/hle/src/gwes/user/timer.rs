@@ -39,7 +39,10 @@ pub fn set_timer(emu: &mut Emu, tid: ThreadId, hwnd: u32, id: u32, elapse: u32, 
         tid
     };
     let elapse = elapse.max(USER_TIMER_MINIMUM);
-    let id = if hwnd == 0 {
+    // A thread timer (hwnd NULL) whose id matches an existing timer of the thread replaces it; any other id is
+    // ignored and a new one is chosen.
+    let existing = hwnd == 0 && id != 0 && emu.user.timers.iter().any(|t| t.hwnd == 0 && t.id == id && t.tid == owner);
+    let id = if hwnd == 0 && !existing {
         let mut n = emu.user.next_timer_id.max(1);
         while emu.user.timers.iter().any(|t| t.hwnd == 0 && t.id == n) {
             n = n.wrapping_add(1).max(1);
@@ -61,9 +64,10 @@ pub fn set_timer(emu: &mut Emu, tid: ThreadId, hwnd: u32, id: u32, elapse: u32, 
     if hwnd == 0 { id } else { id.max(1) }
 }
 
-pub fn kill_timer(emu: &mut Emu, hwnd: u32, id: u32) -> bool {
+/// KillTimer. Thread timers (hwnd 0) belong to `tid`; window timers are found by (hwnd, id).
+pub fn kill_timer(emu: &mut Emu, tid: ThreadId, hwnd: u32, id: u32) -> bool {
     let n = emu.user.timers.len();
-    emu.user.timers.retain(|t| !(t.hwnd == hwnd && t.id == id));
+    emu.user.timers.retain(|t| !(t.hwnd == hwnd && t.id == id && (hwnd != 0 || t.tid == tid)));
     n != emu.user.timers.len()
 }
 
@@ -83,7 +87,7 @@ pub fn api_set_timer(emu: &mut Emu, c: &mut ApiCall) -> ApiResult {
 
 pub fn api_kill_timer(emu: &mut Emu, c: &mut ApiCall) -> ApiResult {
     let (hwnd, id) = (c.arg(emu, 0), c.arg(emu, 1));
-    ApiResult::bool(kill_timer(emu, hwnd, id))
+    ApiResult::bool(kill_timer(emu, c.tid, hwnd, id))
 }
 
 /// Calls a TIMERPROC (DispatchMessageW of a WM_TIMER with lParam set).

@@ -129,7 +129,18 @@ pub fn destroy_window(emu: &mut Emu, hwnd: u32) -> bool {
     for o in owned {
         destroy_window(emu, o);
     }
+    // The focus leaves the window being destroyed (WM_KILLFOCUS to it) and goes to its parent, as hiding a child
+    // does on Windows; a destroyed top-level window leaves no focus (activation below picks the next one).
+    let f = emu.user.focus;
+    if f != 0 && (f == hwnd || tree::is_child(&emu.user, hwnd, f)) {
+        let alive = |u: &super::UserState, h: u32| tree::win(u, h).is_some_and(|w| !w.destroying);
+        let to = if !is_top && alive(&emu.user, parent) { parent } else { 0 };
+        focus::set_focus(emu, to);
+    }
     let Some(w) = tree::win_mut(&mut emu.user, hwnd) else { return true };
+    if w.destroying {
+        return true;
+    }
     w.style &= !WS_VISIBLE;
     let all = tree::subtree(&emu.user, hwnd);
     for &h in &all {
@@ -139,7 +150,7 @@ pub fn destroy_window(emu: &mut Emu, hwnd: u32) -> bool {
         focus::release_capture(emu);
     }
     if all.contains(&emu.user.focus) {
-        emu.user.focus = if !is_top && tree::exists(&emu.user, parent) { parent } else { 0 };
+        emu.user.focus = 0;
     }
     if is_top && emu.user.active == hwnd {
         focus::activate_next(emu, hwnd);

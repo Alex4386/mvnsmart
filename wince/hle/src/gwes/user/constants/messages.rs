@@ -163,6 +163,8 @@ pub const HWND_TOP: u32 = 0;
 pub const HWND_BOTTOM: u32 = 1;
 pub const HWND_TOPMOST: u32 = 0xFFFF_FFFF;
 pub const HWND_NOTOPMOST: u32 = 0xFFFF_FFFE;
+/// winuser.h: ((HWND)0xffff).
+pub const HWND_BROADCAST: u32 = 0xFFFF;
 
 pub const SWP_NOSIZE: u32 = 0x0001;
 pub const SWP_NOMOVE: u32 = 0x0002;

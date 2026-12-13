@@ -22,14 +22,17 @@ impl Filter {
     fn range(&self, msg: u32) -> bool {
         (self.min == 0 && self.max == 0) || (self.min <= msg && msg <= self.max)
     }
-    pub fn accepts(&self, m: &Msg) -> bool {
-        let h = match self.hwnd {
+    /// True if `hwnd` passes the window filter: the window itself or one of its descendants (as on Windows).
+    pub fn window_ok(&self, u: &UserState, hwnd: u32) -> bool {
+        match self.hwnd {
             0 => true,
             // -1: only messages posted with a NULL hwnd (thread messages).
-            0xFFFF_FFFF => m.hwnd == 0,
-            h => m.hwnd == h,
-        };
-        h && self.range(m.msg)
+            0xFFFF_FFFF => hwnd == 0,
+            h => hwnd == h || (hwnd != 0 && tree::is_child(u, h, hwnd)),
+        }
+    }
+    pub fn accepts(&self, u: &UserState, m: &Msg) -> bool {
+        self.window_ok(u, m.hwnd) && self.range(m.msg)
     }
 }
 
@@ -53,7 +56,6 @@ pub fn post_to_thread(emu: &mut Emu, tid: ThreadId, hwnd: u32, msg: u32, wp: u32
 
 /// PostMessageW: hwnd 0 = the calling thread; HWND_BROADCAST (0xFFFF) = every top-level window.
 pub fn post(emu: &mut Emu, caller: ThreadId, hwnd: u32, msg: u32, wp: u32, lp: u32) -> bool {
-    const HWND_BROADCAST: u32 = 0xFFFF;
     if hwnd == 0 {
         post_to_thread(emu, caller, 0, msg, wp, lp);
         return true;
@@ -114,8 +116,12 @@ fn cook_input(emu: &mut Emu, mut m: Msg) -> Msg {
 pub fn next_message(emu: &mut Emu, tid: ThreadId, f: Filter, remove: bool) -> Option<Msg> {
     loop {
         deliver_sent(emu, tid);
+        queue(&mut emu.user, tid);
+        let u = &emu.user;
+        let posted_at = u.queues[&tid].posted.iter().position(|m| f.accepts(u, m));
+        let input_at = u.queues[&tid].input.iter().position(|m| !is_nc(m.msg) && f.accepts(u, m));
         let q = queue(&mut emu.user, tid);
-        if let Some(i) = q.posted.iter().position(|m| f.accepts(m)) {
+        if let Some(i) = posted_at {
             let m = if remove { q.posted.remove(i).unwrap() } else { q.posted[i] };
             return Some(m);
         }
@@ -133,7 +139,7 @@ pub fn next_message(emu: &mut Emu, tid: ThreadId, f: Filter, remove: bool) -> Op
             input::handle_nc(emu, m);
             continue;
         }
-        if let Some(i) = q.input.iter().position(|m| !is_nc(m.msg) && f.accepts(m)) {
+        if let Some(i) = input_at {
             if !remove {
                 return Some(q.input[i]);
             }
@@ -156,7 +162,8 @@ pub fn next_message(emu: &mut Emu, tid: ThreadId, f: Filter, remove: bool) -> Op
             }
         }
         if f.range(WM_TIMER) {
-            let pos = emu.user.timers.iter().position(|t| t.tid == tid && t.ready && (f.hwnd == 0 || f.hwnd == t.hwnd));
+            let u = &emu.user;
+            let pos = u.timers.iter().position(|t| t.tid == tid && t.ready && f.window_ok(u, t.hwnd));
             if let Some(i) = pos {
                 let t = emu.user.timers[i];
                 if remove {

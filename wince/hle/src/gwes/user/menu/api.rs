@@ -152,10 +152,13 @@ pub fn api_get_menu_item_info(emu: &mut Emu, c: &mut ApiCall) -> ApiResult {
         if it.ftype & (MFT_SEPARATOR | MFT_BITMAP | MFT_OWNERDRAW) == 0 {
             let buf = mem::r32(emu, p + 36);
             let cch = mem::r32(emu, p + 40);
-            if buf != 0 && cch > 0 {
-                mem::write_wstr(emu, buf, &it.text, Some(cch as usize));
-            }
-            mem::w32(emu, p + 40, it.text.encode_utf16().count() as u32);
+            // With a buffer, cch returns the characters copied; without one (or cch 0), the length needed.
+            let n = if buf != 0 && cch > 0 {
+                mem::write_wstr(emu, buf, &it.text, Some(cch as usize)) as u32
+            } else {
+                it.text.encode_utf16().count() as u32
+            };
+            mem::w32(emu, p + 40, n);
         } else {
             mem::w32(emu, p + 36, it.data);
         }

@@ -166,7 +166,8 @@ fn parse_std(r: &mut R) -> Option<Vec<Parsed>> {
         if !popup && id == 0 && text.is_empty() || flags & MF_SEPARATOR != 0 {
             ftype |= MFT_SEPARATOR;
         }
-        let state = flags & (MF_GRAYED | MF_DISABLED | MF_CHECKED | MF_HILITE);
+        // MF_END has the value of MF_HILITE: in a resource it only ends the list, it is not an item state.
+        let state = flags & (MF_GRAYED | MF_DISABLED | MF_CHECKED);
         out.push(Parsed { ftype, state, id, text, children });
         if flags & MF_END != 0 {
             return Some(out);
