@@ -12,7 +12,7 @@
 		"wince:build": "npm run wince:wasm && vite build --config wince/vite.config.ts",
 		"wince:test": "vitest run --config wince/vitest.config.ts",
 		"wince:check": "tsc -p wince/tsconfig.json",
-		"wince:wasm": "cargo build --release --target wasm32-unknown-unknown -p wince-ffi --manifest-path wince/Cargo.toml && node -e \"require('fs').copyFileSync('wince/target/wasm32-unknown-unknown/release/wince_ffi.wasm','wince/public/wince.wasm')\""
+		"wince:wasm": "cargo build --release --target wasm32-unknown-unknown -p wince-ffi --manifest-path wince/Cargo.toml && node -e \"const fs=require('fs');fs.mkdirSync('wince/public',{recursive:true});fs.copyFileSync('wince/target/wasm32-unknown-unknown/release/wince_ffi.wasm','wince/public/wince.wasm')\" && node wince/ffi/tools/check-wasm.mjs wince/public/wince.wasm"
 	},
 	"dependencies": {
 		"clsx": "^2.1.1",
