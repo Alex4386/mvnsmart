@@ -8,6 +8,7 @@ import { type MountSpec, type RemoteZipEntry, type SevenZipEntry, mountFileInfo 
 import { baseName, normPath, parentPath } from './paths';
 import { BlockCache, type BlobReader } from './read-cache';
 import { RemoteZipReader, syncXhrRangeFetcher } from './remote-zip';
+import type { BusyProgress } from '../shared/busy';
 import type { SevenZipReader } from './sevenzip-reader';
 
 /** Reads `len` bytes at `pos` of a blob synchronously. */
@@ -56,7 +57,7 @@ export class BaseLayer {
     dirTime: number = Date.now(),
     remote?: RemoteZipReader,
     private readonly sevenZip: SevenZipReader | null = null,
-    private readonly onBusy?: (text: string | null) => void,
+    private readonly onBusy?: (progress: BusyProgress | null) => void,
     private readonly cancelled?: () => boolean,
   ) {
     this.readBlob = readBlob;

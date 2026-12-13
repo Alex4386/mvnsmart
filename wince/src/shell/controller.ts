@@ -23,6 +23,7 @@ import {
   type SavedProfile,
 } from './profiles';
 import { loadSettings, resolveResolution, saveSettings, toEmulatorConfig, type ShellSettings } from './settings';
+import type { BusyProgress } from '../shared/busy';
 import { createEmulatorWorker, wasmUrl } from './worker-factory';
 
 export type Phase = 'starting' | 'ready' | 'error' | 'running';
@@ -85,8 +86,8 @@ export interface ShellState {
   profile: ActiveProfile | null;
   /** Saved profiles (localStorage). */
   profiles: SavedProfile[];
-  /** What the worker is blocked on (extracting from a 7z archive), or null. */
-  busy: string | null;
+  /** What the worker is blocked on (extracting or decompressing archive data) and how far it got, or null. */
+  busy: BusyProgress | null;
 }
 
 export class ShellController {
@@ -194,7 +195,7 @@ export class ShellController {
         this.audio.handleWave(m);
         break;
       case 'busy':
-        this.set({ busy: m.text });
+        this.set({ busy: m.progress });
         break;
       case 'stats':
         this.set({ stats: { ...this.state.stats, mips: m.mips, fps: m.frames, apiCalls: m.apiCalls } });

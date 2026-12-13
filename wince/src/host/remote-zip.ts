@@ -28,6 +28,7 @@ import {
   ZIP_METHOD_STORED,
 } from './constants';
 import { CancelledError } from '../shared/cancel';
+import type { BusyProgress } from '../shared/busy';
 import { BlockCache, type BlobReader } from './read-cache';
 
 /** Reads bytes [start, end) of the resource at `url` synchronously; may return fewer bytes at the end of the resource. */
@@ -101,15 +102,13 @@ export interface RemoteZipOptions {
   inflateFeed?: number;
   inflatePart?: number;
   /** Progress of a long inflate (text), null when it ends. */
-  onBusy?: (text: string | null) => void;
+  onBusy?: (progress: BusyProgress | null) => void;
   /** Polled while inflating: true aborts with CancelledError (progress so far is kept). */
   cancelled?: () => boolean;
   /** Name of an entry for progress messages. */
   nameOf?: (e: RemoteZipEntry) => string;
   now?: () => number;
 }
-
-const mb = (n: number) => `${(n / (1024 * 1024)).toFixed(1)} MB`;
 
 export class RemoteZipReader {
   /** Hot blocks of every entry. */
@@ -120,7 +119,7 @@ export class RemoteZipReader {
   private readonly chunk: number;
   private readonly feed: number;
   private readonly part: number;
-  private readonly onBusy: (text: string | null) => void;
+  private readonly onBusy: (progress: BusyProgress | null) => void;
   private readonly nameOf: (e: RemoteZipEntry) => string;
   private readonly now: () => number;
   private readonly cancelled: () => boolean;
@@ -252,7 +251,7 @@ export class RemoteZipReader {
         const t = this.now();
         if (busy && t - last >= REMOTE_PROGRESS_MS) {
           last = t;
-          this.onBusy(`Decompressing ${this.nameOf(e)}: ${mb(st.produced + st.pendingBytes)} of ${mb(e.size)}`);
+          this.onBusy({ action: 'Decompressing', file: this.nameOf(e), done: st.produced + st.pendingBytes, total: e.size });
         }
       }
       this.flush(st, true);

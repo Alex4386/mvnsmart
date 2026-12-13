@@ -13,6 +13,7 @@ import { SEVENZIP_BLOB_PART, SEVENZIP_FETCH_CHUNK, SEVENZIP_PROGRESS_MS } from '
 import type { BlobReader } from './read-cache';
 import { type RangeFetcher, type RemoteBlobStore, sharedRemoteBlobs, syncXhrRangeFetcher } from './remote-zip';
 import { CancelledError } from '../shared/cancel';
+import type { BusyProgress } from '../shared/busy';
 import { type ByteSource, SevenZipSession } from './sevenzip';
 
 export interface SevenZipReaderOptions {
@@ -21,7 +22,7 @@ export interface SevenZipReaderOptions {
   /** Builds a Blob from parts (tests hook it to read blobs back synchronously). */
   makeBlob?: (parts: (Uint8Array | Blob)[]) => Blob;
   /** Progress of a running extraction; null when it ends. */
-  onBusy?: (text: string | null) => void;
+  onBusy?: (progress: BusyProgress | null) => void;
   now?: () => number;
   /** Polled while extracting: true aborts 7-Zip (the extraction is redone on the next read). */
   cancelled?: () => boolean;
@@ -42,10 +43,6 @@ interface ArchiveState {
 }
 
 /** Text for progress messages, e.g. "12.3 MB". */
-function mb(bytes: number): string {
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
-
 /** Remote archive bytes through Range requests, in chunks kept as Blobs (shared by every mount of the URL). */
 export function remoteByteSource(
   url: string,
@@ -98,7 +95,7 @@ export class SevenZipReader {
   private readonly readBlob: BlobReader;
   private readonly fetchRange: RangeFetcher | undefined;
   private readonly makeBlob: (parts: (Uint8Array | Blob)[]) => Blob;
-  private readonly onBusy: (text: string | null) => void;
+  private readonly onBusy: (progress: BusyProgress | null) => void;
   private readonly now: () => number;
   private readonly sourceFor: ((a: SevenZipArchive) => ByteSource) | undefined;
   private readonly cancelled: () => boolean;
@@ -177,7 +174,7 @@ export class SevenZipReader {
       const t = this.now();
       if (!force && t - lastReport < SEVENZIP_PROGRESS_MS) return;
       lastReport = t;
-      this.onBusy(`Extracting ${target.path} from ${st.archive.name}: ${mb(got)} of ${mb(total)}`);
+      this.onBusy({ action: 'Extracting', file: target.path, archive: st.archive.name, done: got, total });
     };
     report(true);
     try {

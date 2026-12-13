@@ -25,6 +25,7 @@ import { MemSyncHandle, OverlayStore, type SyncHandle } from './overlay-store';
 import { RunLoop, browserScheduler } from './run-loop';
 import { sevenZipReaderFor } from './sevenzip-mount';
 import { utf8 } from './structs';
+import type { BusyProgress } from '../shared/busy';
 import { WasmApi, fetchWasm } from './wasm';
 
 export type Post = (msg: FromWorker, transfer?: Transferable[]) => void;
@@ -264,11 +265,11 @@ export class EmulatorHost {
     if (warning) this.log(2, SOURCE, warning);
     let sevenZip = null;
     try {
-      sevenZip = await sevenZipReaderFor(spec, (text) => this.post({ type: 'busy', text }), this.cancelled);
+      sevenZip = await sevenZipReaderFor(spec, (progress) => this.post({ type: 'busy', progress }), this.cancelled);
     } catch (e) {
       this.log(3, SOURCE, `Cannot load 7-Zip for ${spec.cePath}: ${(e as Error).message ?? e}`);
     }
-    const busy = (text: string | null) => this.post({ type: 'busy', text });
+    const busy = (progress: BusyProgress | null) => this.post({ type: 'busy', progress });
     const fs = new MountFs(new BaseLayer(spec, fileReaderSyncReader(), Date.now(), undefined, sevenZip, busy, this.cancelled), store);
     const rec = this.registry.add(spec.cePath, fs, handles !== null);
     let ok = true;

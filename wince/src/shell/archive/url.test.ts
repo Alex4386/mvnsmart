@@ -7,6 +7,7 @@ import { BaseLayer } from '../../host/base-layer';
 import { RemoteZipReader } from '../../host/remote-zip';
 import { archiveKindFromUrl, collectFromUrl } from './index';
 import { buildZip, noise } from './zip-fixture';
+import { busyText } from '../../shared/busy';
 
 const URL_ZIP = 'https://cdn.example/files/pack.zip';
 
@@ -146,7 +147,7 @@ describe('collectFromUrl', () => {
     const f = await collectFromUrl(URL_ZIP, undefined, { fetch: server({ [URL_ZIP]: zip }).fetch });
     const sync = syncRanges({ [URL_ZIP]: zip });
     const busy: (string | null)[] = [];
-    const reader = new RemoteZipReader(sync.fetcher, { ...memBlobs(), chunk: 1024, inflateFeed: 512, inflatePart: 4096, onBusy: (t) => busy.push(t) });
+    const reader = new RemoteZipReader(sync.fetcher, { ...memBlobs(), chunk: 1024, inflateFeed: 512, inflatePart: 4096, onBusy: (p) => busy.push(p && busyText(p)) });
     const e = f.files[0].remote!;
     const dec = new TextDecoder();
     expect(dec.decode(reader.read(e, 0, 10))).toBe(text.slice(0, 10));

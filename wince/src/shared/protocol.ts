@@ -2,6 +2,7 @@
  * Messages between the main thread (shell UI, src/shell + src/gps) and the emulator worker (src/host/worker.ts).
  * Everything here must be structured-cloneable.
  */
+import type { BusyProgress } from './busy';
 
 export interface GpsFix {
   /** ms since epoch (UTC) of the fix */
@@ -198,7 +199,7 @@ export type FromWorker =
   | { type: 'wave'; op: 'data'; id: number; pcm: ArrayBuffer }
   | { type: 'wave'; op: 'reset' | 'close'; id: number }
   /** A long blocking operation (extracting from a 7z archive) is in progress; null when it ends. */
-  | { type: 'busy'; text: string | null }
+  | { type: 'busy'; progress: BusyProgress | null }
   /** About once a second while running: mips and apiCalls as reported by the emulator, frames = presents in the last second. */
   | { type: 'stats'; mips: number; frames: number; apiCalls: number }
   | { type: 'crash'; reason: string; pc: number; regs: number[]; backtrace: string[] };

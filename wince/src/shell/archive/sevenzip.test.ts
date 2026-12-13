@@ -9,6 +9,7 @@ import { SevenZipSession } from '../../host/sevenzip';
 import { SevenZipReader } from '../../host/sevenzip-reader';
 import { collectFromArchive } from './index';
 import { read7zEntry } from './sevenzip';
+import { busyText } from '../../shared/busy';
 
 const lib = await import('7z-wasm').then(
   (m) => m.default,
@@ -51,7 +52,7 @@ async function memReader(archive: File, cancelled?: () => boolean) {
       return b;
     },
     sourceFor: () => ({ size: bytes.length, read: (pos, len) => bytes.slice(pos, pos + len) }),
-    onBusy: (t) => busy.push(t),
+    onBusy: (p) => busy.push(p && busyText(p)),
     cancelled,
   });
   const text = (e: SevenZipEntry): string => new TextDecoder().decode(mem.get(reader.blobOf(e))!);
