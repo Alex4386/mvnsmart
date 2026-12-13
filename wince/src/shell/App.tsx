@@ -122,8 +122,9 @@ export function App() {
           class="hidden"
           aria-hidden="true"
           tabIndex={-1}
+          // Preact sets this as the boolean DOM property, so "" would turn it off.
           // @ts-expect-error webkitdirectory is not in the JSX types
-          webkitdirectory=""
+          webkitdirectory={true}
           multiple
           onChange={(e) => {
             const input = e.target as HTMLInputElement;
