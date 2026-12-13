@@ -31,9 +31,56 @@ export class AudioPlayer {
 
   constructor(private readonly onError: (text: string) => void) {}
 
-  /** Browsers start AudioContexts suspended until a user gesture; call this from one. */
+  /** A resume that did not bring the context back (iOS can leave one 'interrupted' for good): the next gesture replaces it. */
+  private stale = false;
+
+  /**
+   * Browsers keep AudioContexts suspended until a user gesture, and Safari suspends or interrupts them again when
+   * the page goes to the background; call this from every gesture. Synchronous on purpose: the resume (or the
+   * replacement context) must start inside the gesture.
+   */
   unlock(): void {
-    void this.context()?.resume().catch(() => undefined);
+    if (this.ctx && (this.stale || this.ctx.state === 'closed')) this.replaceContext();
+    const ctx = this.context();
+    if (!ctx || ctx.state === 'running') return;
+    this.primeOutput(ctx);
+    ctx.resume().then(
+      () => {
+        if (this.ctx === ctx && ctx.state !== 'running') this.stale = true;
+      },
+      () => {
+        if (this.ctx === ctx) this.stale = true;
+      },
+    );
+  }
+
+  /** Back from the background without a gesture: desktop browsers resume an already-allowed context here. */
+  wake(): void {
+    const ctx = this.ctx;
+    if (ctx && ctx.state !== 'running' && ctx.state !== 'closed') void ctx.resume().catch(() => undefined);
+  }
+
+  /** A silent one-sample buffer started in the gesture: older iOS unlocks output only on a source started there. */
+  private primeOutput(ctx: AudioContext): void {
+    try {
+      const src = ctx.createBufferSource();
+      src.buffer = ctx.createBuffer(1, 1, ctx.sampleRate);
+      src.connect(ctx.destination);
+      src.start();
+      src.onended = () => src.disconnect();
+    } catch {
+      // nothing to prime with
+    }
+  }
+
+  /** Drops a context that cannot come back; sounds on it are gone, wave streams restart their timing on the new one. */
+  private replaceContext(): void {
+    for (const k of [...this.playing.keys()]) this.stopOne(k);
+    this.waves.restartTiming();
+    void this.ctx?.close().catch(() => undefined);
+    this.ctx = null;
+    this.gain = null;
+    this.stale = false;
   }
 
   private context(): AudioContext | null {

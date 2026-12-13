@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseProfile, profileFileName, profileFromSettings, settingsFromProfile, upsertProfile } from './profiles';
+import { parseProfile, profileFileName, profileFromSettings, settingsFromProfile, upsertProfile, withoutUrl } from './profiles';
 import { DEFAULT_SETTINGS, toEmulatorConfig } from './settings';
 
 describe('device profiles', () => {
@@ -67,5 +67,12 @@ describe('device profiles', () => {
     expect(b.list[0].profile.screenWidth).toBe(800);
     expect(profileFileName('My car / 2')).toBe('My-car-2.wince-profile.json');
     expect(profileFileName(undefined)).toBe('wince-profile.json');
+  });
+
+  it('drops only the archive URL from a mount, so applying asks for it', () => {
+    const m = withoutUrl({ cePath: '\\Storage Card', hostDir: 'card', url: 'https://example.com/card.zip' });
+    expect(m).toEqual({ cePath: '\\Storage Card', hostDir: 'card' });
+    const r = parseProfile(JSON.stringify({ name: 'x', mounts: [m] }));
+    expect(r.ok && r.profile.mounts).toEqual([{ cePath: '\\Storage Card', hostDir: 'card' }]);
   });
 });

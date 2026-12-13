@@ -160,6 +160,29 @@ describe('collectFromUrl', () => {
     expect(busy).toEqual([]); // small: no progress overlay
   });
 
+  it('stops inflating when cancelled and resumes where it stopped', async () => {
+    const big = noise(400_000, 9);
+    const text = Array.from(big, (b) => String.fromCharCode(97 + (b % 4))).join('');
+    const zip = buildZip([{ name: 'big.txt', data: text, method: 8 }]);
+    const f = await collectFromUrl(URL_ZIP, undefined, { fetch: server({ [URL_ZIP]: zip }).fetch });
+    const sync = syncRanges({ [URL_ZIP]: zip });
+    const blobs = memBlobs();
+    let stop = false;
+    const opts = { ...blobs, chunk: 1024, inflateFeed: 512, inflatePart: 4096 };
+    const reader = new RemoteZipReader(sync.fetcher, { ...opts, cancelled: () => stop });
+    const e = f.files[0].remote!;
+    const dec = new TextDecoder();
+    expect(dec.decode(reader.read(e, 0, 10))).toBe(text.slice(0, 10)); // some inflated
+    stop = true;
+    expect(() => reader.read(e, 399_000, 10)).toThrow(/cancelled/);
+    const consumedEnd = sync.calls[sync.calls.length - 1][1];
+    const before = sync.calls.length;
+    // A new reader on the same store (the worker's store) resumes: nothing before the consumed point is fetched again.
+    const again = new RemoteZipReader(sync.fetcher, opts);
+    expect(dec.decode(again.read(e, 399_000, 10))).toBe(text.slice(399_000, 399_010));
+    expect(sync.calls.slice(before).every(([s]) => s >= consumedEnd)).toBe(true);
+  });
+
   it('downloads the whole archive when the server ignores Range', async () => {
     const s = server({ [URL_ZIP]: archive }, { range: false });
     const progress: string[] = [];

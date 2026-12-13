@@ -146,7 +146,8 @@ export type InputEvent =
   | { kind: 'key'; action: 'down' | 'up'; vk: number; char?: string };
 
 export type ToWorker =
-  | { type: 'init'; config: EmulatorConfig; canvas?: OffscreenCanvas; wasmUrl: string }
+  /** cancel: shared memory of a CancelFlag (shared/cancel.ts) the shell sets on stop. */
+  | { type: 'init'; config: EmulatorConfig; canvas?: OffscreenCanvas; wasmUrl: string; cancel?: SharedArrayBuffer }
   | { type: 'mount'; spec: MountSpec }
   | { type: 'unmount'; cePath: string }
   | { type: 'list'; reqId: number; cePath: string }

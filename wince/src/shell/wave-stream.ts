@@ -106,6 +106,11 @@ export class WaveStreams {
     this.streams.delete(id);
   }
 
+  /** Keeps the streams open but forgets their schedule (the audio context was replaced; its clock starts over). */
+  restartTiming(): void {
+    for (const id of this.streams.keys()) this.reset(id);
+  }
+
   /** Stops and forgets every stream (the program ended). */
   closeAll(): void {
     for (const id of [...this.streams.keys()]) this.close(id);

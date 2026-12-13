@@ -29,15 +29,15 @@ async function make7z(files: Record<string, string>, dirs: string[], opts: { pas
 }
 
 /** A reader over in-memory archives whose Blobs can be read back synchronously; counts 7-Zip runs. */
-async function memReader(archive: File) {
+async function memReader(archive: File, cancelled?: () => boolean) {
   const bytes = new Uint8Array(await archive.arrayBuffer());
   const mem = new Map<Blob, Uint8Array>();
   const session = await SevenZipSession.load();
   const runs: string[][] = [];
   const extract = session.extract.bind(session);
-  session.extract = (path, names, sink) => {
+  session.extract = (path, names, cancelled, sink) => {
     runs.push([...names]);
-    extract(path, names, sink);
+    extract(path, names, cancelled, sink);
   };
   const busy: (string | null)[] = [];
   const reader = new SevenZipReader(session, {
@@ -52,6 +52,7 @@ async function memReader(archive: File) {
     },
     sourceFor: () => ({ size: bytes.length, read: (pos, len) => bytes.slice(pos, pos + len) }),
     onBusy: (t) => busy.push(t),
+    cancelled,
   });
   const text = (e: SevenZipEntry): string => new TextDecoder().decode(mem.get(reader.blobOf(e))!);
   return { reader, runs, busy, text, mem };
@@ -72,6 +73,21 @@ describe.skipIf(!lib)('7z', () => {
     expect(entryOf(f.files, 'sub/한글.txt').path).toBe('Top/sub/한글.txt');
     // Empty files need no extraction.
     expect(f.files.find((x) => x.path === 'zero.bin')!.file!.size).toBe(0);
+  });
+
+  it('stops an extraction when cancelled, and extracts again later', async () => {
+    const big = 'x'.repeat(200_000);
+    const archive = await make7z({ 'Top/a.bin': big, 'Top/b.txt': 'bee' }, ['Top']);
+    const f = await collectFromArchive(archive);
+    let cancel = true;
+    const { reader, text, busy } = await memReader(archive, () => cancel);
+    const a = entryOf(f.files, 'a.bin');
+    for (const x of f.files) if (x.sevenZip) reader.register(x.sevenZip);
+    expect(() => reader.blobOf(a)).toThrow(/cancelled/);
+    expect(busy[busy.length - 1]).toBeNull();
+    cancel = false;
+    expect(text(a)).toBe(big);
+    expect(text(entryOf(f.files, 'b.txt'))).toBe('bee');
   });
 
   it('extracts on first read through the base layer', async () => {

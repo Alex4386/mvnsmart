@@ -1,4 +1,5 @@
 /** The worker-side emulator: owns the wasm instance, the emulator handle, mounts and the run loop. */
+import { CancelFlag } from '../shared/cancel';
 import type { EmulatorConfig, FromWorker, GpsFix, InputEvent, LogRecord, MountSpec } from '../shared/protocol';
 import { BaseLayer, fileReaderSyncReader } from './base-layer';
 import {
@@ -56,6 +57,9 @@ export class EmulatorHost {
   private statsTimer: ReturnType<typeof setInterval> | null = null;
   private lastStats: StatsEvent = { mips: 0, frames: 0, apiCalls: 0 };
   private hostDlls: HostDllSet | null = null;
+  /** Set by the shell on stop: long decompressions poll it (shared/cancel.ts). */
+  private cancel: CancelFlag | null = null;
+  private readonly cancelled = (): boolean => this.cancel?.isSet ?? false;
 
   constructor(private readonly post: Post) {
     this.display = new Display(null, post);
@@ -98,7 +102,8 @@ export class EmulatorHost {
 
   // ── Messages ──
 
-  async init(config: EmulatorConfig, canvas: OffscreenCanvas | undefined, wasmUrl: string): Promise<void> {
+  async init(config: EmulatorConfig, canvas: OffscreenCanvas | undefined, wasmUrl: string, cancel?: SharedArrayBuffer): Promise<void> {
+    if (cancel) this.cancel = new CancelFlag(cancel);
     this.config = { ...this.config, ...config };
     this.display.setCanvas(canvas ?? null);
     try {
@@ -259,12 +264,12 @@ export class EmulatorHost {
     if (warning) this.log(2, SOURCE, warning);
     let sevenZip = null;
     try {
-      sevenZip = await sevenZipReaderFor(spec, (text) => this.post({ type: 'busy', text }));
+      sevenZip = await sevenZipReaderFor(spec, (text) => this.post({ type: 'busy', text }), this.cancelled);
     } catch (e) {
       this.log(3, SOURCE, `Cannot load 7-Zip for ${spec.cePath}: ${(e as Error).message ?? e}`);
     }
     const busy = (text: string | null) => this.post({ type: 'busy', text });
-    const fs = new MountFs(new BaseLayer(spec, fileReaderSyncReader(), Date.now(), undefined, sevenZip, busy), store);
+    const fs = new MountFs(new BaseLayer(spec, fileReaderSyncReader(), Date.now(), undefined, sevenZip, busy, this.cancelled), store);
     const rec = this.registry.add(spec.cePath, fs, handles !== null);
     let ok = true;
     if (this.api && this.emu) ok = this.call('wce_emu_mount', 0, (a, emu) => a.mount(emu, spec.cePath, rec.id)) !== 0;
@@ -322,6 +327,7 @@ export class EmulatorHost {
       this.log(2, SOURCE, 'A program is already running');
       return;
     }
+    this.cancel?.clear();
     this.starting = true;
     this.terminalStateSent = false;
     try {
@@ -354,6 +360,8 @@ export class EmulatorHost {
   }
 
   stop(): void {
+    // The stop the flag was set for has arrived: later reads work again.
+    this.cancel?.clear();
     if (!this.api || !this.emu || !this.running) return;
     this.call('wce_emu_stop', undefined, (a, emu) => a.x.wce_emu_stop(emu));
     this.loop.kick();

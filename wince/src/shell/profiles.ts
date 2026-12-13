@@ -30,6 +30,12 @@ export interface ProfileMount {
   url?: string;
 }
 
+/** The mount without its archive URL: applying the profile then asks for the folder or archive instead. */
+export function withoutUrl(m: ProfileMount): ProfileMount {
+  const { url: _url, ...rest } = m;
+  return rest;
+}
+
 export interface Autorun {
   exe: string;
   args: string;

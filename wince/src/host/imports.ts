@@ -1,5 +1,6 @@
 /** The "wce_host" import table (ARCHITECTURE.md "WASM ABI" imports), implemented over the worker's services. */
 import { HOST_CALL_ARGS, HOST_MODULE, METRICS_SIZE, RESULT_MISSING } from './constants';
+import { CancelledError } from '../shared/cancel';
 import { type HostCallOutcome, hostCallCode } from './host-dlls';
 import type { Display } from './display';
 import type { FontRasterizer, FontRequest } from './fonts';
@@ -128,7 +129,9 @@ export function buildImports(s: HostServices, mem: () => WasmMem, module?: WebAs
       try {
         return fn(...args);
       } catch (e) {
-        if (name !== 'log') s.log(3, 'host', `${name} failed: ${(e as Error).message ?? e}`);
+        // A cancelled decompression (the user stopped the program) is not an error.
+        if (e instanceof CancelledError) s.log(1, 'host', (e as Error).message);
+        else if (name !== 'log') s.log(3, 'host', `${name} failed: ${(e as Error).message ?? e}`);
         return fail;
       }
     };

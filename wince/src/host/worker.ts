@@ -16,7 +16,7 @@ async function handle(msg: ToWorker): Promise<void> {
   if (msg.type !== 'init') await host.recover();
   switch (msg.type) {
     case 'init':
-      return host.init(msg.config, msg.canvas, msg.wasmUrl);
+      return host.init(msg.config, msg.canvas, msg.wasmUrl, msg.cancel);
     case 'mount':
       return host.mount(msg.spec);
     case 'unmount':

@@ -11,11 +11,15 @@ import { SevenZipReader } from './sevenzip-reader';
 let session: Promise<SevenZipSession> | null = null;
 
 /** A reader for the mount's 7z entries, or null when it has none. */
-export async function sevenZipReaderFor(spec: MountSpec, onBusy: (text: string | null) => void): Promise<SevenZipReader | null> {
+export async function sevenZipReaderFor(
+  spec: MountSpec,
+  onBusy: (text: string | null) => void,
+  cancelled?: () => boolean,
+): Promise<SevenZipReader | null> {
   if (!spec.files.some((f) => f.sevenZip)) return null;
   session ??= SevenZipSession.load(wasmUrl).catch((e: unknown) => {
     session = null;
     throw e;
   });
-  return new SevenZipReader(await session, { readBlob: fileReaderSyncReader(), onBusy });
+  return new SevenZipReader(await session, { readBlob: fileReaderSyncReader(), onBusy, cancelled });
 }

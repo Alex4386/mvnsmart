@@ -27,6 +27,7 @@ import {
   ZIP_METHOD_DEFLATE,
   ZIP_METHOD_STORED,
 } from './constants';
+import { CancelledError } from '../shared/cancel';
 import { BlockCache, type BlobReader } from './read-cache';
 
 /** Reads bytes [start, end) of the resource at `url` synchronously; may return fewer bytes at the end of the resource. */
@@ -101,6 +102,8 @@ export interface RemoteZipOptions {
   inflatePart?: number;
   /** Progress of a long inflate (text), null when it ends. */
   onBusy?: (text: string | null) => void;
+  /** Polled while inflating: true aborts with CancelledError (progress so far is kept). */
+  cancelled?: () => boolean;
   /** Name of an entry for progress messages. */
   nameOf?: (e: RemoteZipEntry) => string;
   now?: () => number;
@@ -120,6 +123,7 @@ export class RemoteZipReader {
   private readonly onBusy: (text: string | null) => void;
   private readonly nameOf: (e: RemoteZipEntry) => string;
   private readonly now: () => number;
+  private readonly cancelled: () => boolean;
 
   constructor(
     private readonly fetchRange: RangeFetcher,
@@ -134,6 +138,7 @@ export class RemoteZipReader {
     this.onBusy = opts.onBusy ?? (() => undefined);
     this.nameOf = opts.nameOf ?? ((e) => `entry at ${e.headerOffset}`);
     this.now = opts.now ?? (() => Date.now());
+    this.cancelled = opts.cancelled ?? (() => false);
     this.hot = new BlockCache<RemoteZipEntry>((e, pos, len) =>
       e.method === ZIP_METHOD_STORED ? this.archive(e.url, this.dataOffset(e) + pos, len) : this.inflatedRange(e, pos, len),
     );
@@ -236,6 +241,8 @@ export class RemoteZipReader {
     let last = 0;
     try {
       while (st.produced + st.pendingBytes < end && !st.done) {
+        // Checked between feeds, so the inflater stays consistent and a later read resumes here.
+        if (this.cancelled()) throw new CancelledError(`Decompressing ${this.nameOf(e)} was cancelled`);
         if (st.consumed >= e.csize) throw new Error(`${this.nameOf(e)}: deflate data ended before ${e.size} bytes`);
         const n = Math.min(this.feed, e.csize - st.consumed);
         const raw = fetchExact(this.fetchRange, e.url, base + st.consumed, n);

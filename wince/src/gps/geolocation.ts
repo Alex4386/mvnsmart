@@ -1,7 +1,12 @@
-/** Browser location source: navigator.geolocation.watchPosition → GpsFix. Main thread only. */
+/**
+ * Browser location source: navigator.geolocation.watchPosition → GpsFix. Main thread only.
+ * Safari only shows the permission prompt for a request made in a user gesture: a watch started at page load (the
+ * GPS mode restored from settings) gets no prompt, so request() repeats the request from a click or tap.
+ */
 import type { GpsFix } from '../shared/protocol';
 
-export type GeoPermission = 'granted' | 'denied' | 'prompt' | 'unsupported' | 'unknown';
+/** 'insecure': the page is plain http, where browsers never grant location. */
+export type GeoPermission = 'granted' | 'denied' | 'prompt' | 'unsupported' | 'insecure' | 'unknown';
 
 export interface GeolocationCallbacks {
   onFix(fix: GpsFix): void;
@@ -24,17 +29,28 @@ export function fixFromPosition(p: GeolocationPosition): GpsFix {
   };
 }
 
-function errorText(e: GeolocationPositionError): string {
+/** The error kind plus the browser's own message, which tells a user denial from a blocked origin or a system-wide off switch. */
+export function errorText(e: GeolocationPositionError): string {
+  let kind: string;
   switch (e.code) {
     case e.PERMISSION_DENIED:
-      return 'Permission denied';
+      kind = 'Permission denied';
+      break;
     case e.POSITION_UNAVAILABLE:
-      return 'Position unavailable';
+      kind = 'Position unavailable';
+      break;
     case e.TIMEOUT:
-      return 'Timed out waiting for a fix';
+      kind = 'Timed out waiting for a fix';
+      break;
     default:
       return e.message || 'Unknown geolocation error';
   }
+  return e.message ? `${kind}: ${e.message}` : kind;
+}
+
+/** Browsers deny geolocation outright on an insecure (plain http, non-localhost) page, without a prompt. */
+export function insecurePage(): boolean {
+  return typeof window !== 'undefined' && window.isSecureContext === false;
 }
 
 export class GeolocationSource {
@@ -54,9 +70,37 @@ export class GeolocationSource {
       this.cb.onError('Geolocation is not available in this browser');
       return;
     }
+    if (insecurePage()) {
+      this.cb.onPermission('insecure');
+      this.cb.onError('Location needs a secure page: open this site over https (or localhost), not plain http');
+      return;
+    }
     void this.watchPermission();
     this.watchId = navigator.geolocation.watchPosition(
       (p) => {
+        this.cb.onFix(fixFromPosition(p));
+        this.cb.onPermission('granted');
+      },
+      (e) => {
+        this.cb.onError(errorText(e));
+        if (e.code === e.PERMISSION_DENIED) this.cb.onPermission('denied');
+      },
+      { enableHighAccuracy: true, maximumAge: 0, timeout: 30_000 },
+    );
+  }
+
+  /**
+   * Asks again from a user gesture with a one-off position request (which prompts). Only once that succeeds is the
+   * watch restarted (a watch ends at a permission error): restarting it alongside would race the open prompt.
+   */
+  request(): void {
+    if (!GeolocationSource.supported() || insecurePage()) return;
+    navigator.geolocation.getCurrentPosition(
+      (p) => {
+        if (this.watchId !== null) navigator.geolocation.clearWatch(this.watchId);
+        this.watchId = null;
+        this.start();
+        // After the restart, which reports 'unknown' where the Permissions API is missing.
         this.cb.onFix(fixFromPosition(p));
         this.cb.onPermission('granted');
       },

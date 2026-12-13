@@ -11,6 +11,7 @@
 import type { SevenZipModule } from '7z-wasm';
 import {
   EMSCRIPTEN_EINVAL,
+  EMSCRIPTEN_EIO,
   SEEK_CUR,
   SEEK_END,
   SEVENZIP_ARCHIVE_DIR,
@@ -74,7 +75,11 @@ function isNode(): boolean {
 }
 
 /** One 7-Zip instance. 7zz runs to completion per call; calls must not overlap (they cannot: everything is synchronous). */
+const NEVER = (): boolean => false;
+
 export class SevenZipSession {
+  /** Polled by the archive reads and output writes of an extraction. */
+  private cancelled: () => boolean = NEVER;
   private readonly out: string[] = [];
   private readonly err: string[] = [];
   private sink: ExtractSink | null = null;
@@ -109,6 +114,8 @@ export class SevenZipSession {
     // Divert extracted data to the sink (the file nodes stay empty).
     fs.write = (stream, buffer, offset, length, position, canOwn) => {
       if (this.sink && stream.path?.startsWith(prefix)) {
+        // An I/O error makes 7-Zip stop and exit cleanly (another exception would unwind through its wasm).
+        if (this.cancelled()) throw new fs.ErrnoError(EMSCRIPTEN_EIO);
         this.sink(stream.path.slice(prefix.length), new Uint8Array(buffer.buffer, buffer.byteOffset + offset, length));
         stream.position += length;
         return length;
@@ -133,6 +140,7 @@ export class SevenZipSession {
     };
     node.stream_ops = {
       read: (_s: EmStream, buffer: Int8Array, offset: number, length: number, position: number) => {
+        if (this.cancelled()) throw new ErrnoError(EMSCRIPTEN_EIO);
         if (position >= src.size) return 0;
         const n = Math.min(length, src.size - position);
         buffer.set(src.read(position, n) as unknown as ArrayLike<number>, offset);
@@ -158,14 +166,16 @@ export class SevenZipSession {
    * Extracts `names` (paths inside the archive) from the archive at `path`, streaming their data to `sink` in archive
    * order. Solid blocks are decoded from their start, so everything before a selected file in its block is decoded too.
    */
-  extract(path: string, names: readonly string[], sink: ExtractSink): void {
+  extract(path: string, names: readonly string[], cancelled: () => boolean, sink: ExtractSink): void {
     if (names.length === 0) return;
     this.fs.writeFile(SEVENZIP_LIST_FILE, names.join('\n'));
     this.sink = sink;
+    this.cancelled = cancelled;
     try {
       this.run(['x', path, `-o${SEVENZIP_OUT_DIR}`, '-y', '-p-', '-bso0', '-bsp0', '-spd', '-sccUTF-8', '-scsUTF-8', `-i@${SEVENZIP_LIST_FILE}`]);
     } finally {
       this.sink = null;
+      this.cancelled = NEVER;
       this.clearOut(SEVENZIP_OUT_DIR, false);
     }
   }

@@ -2,6 +2,7 @@
  * The shell's state outside of components: the emulator client, mounts, run state, stats, logs, audio, GPS and
  * settings. Components subscribe and re-render on change.
  */
+import { CancelFlag } from '../shared/cancel';
 import type { DirEntry, FromWorker, InputEvent, MountSpec } from '../shared/protocol';
 import { GpsController } from '../gps/controller';
 import { AudioPlayer } from './audio';
@@ -89,6 +90,8 @@ export interface ShellState {
 }
 
 export class ShellController {
+  /** Shared with the worker: set on stop (see shared/cancel.ts). */
+  private readonly cancel = CancelFlag.create();
   readonly logs = new LogStore();
   readonly audio = new AudioPlayer((t) => this.log('warn', 'audio', t));
   readonly gps: GpsController;
@@ -137,7 +140,7 @@ export class ShellController {
   start(canvas: HTMLCanvasElement | null): void {
     if (this.client) return;
     this.client = new EmulatorClient(createEmulatorWorker, (m) => this.onMessage(m));
-    const transferred = this.client.init(toEmulatorConfig(this.state.settings), canvas, wasmUrl());
+    const transferred = this.client.init(toEmulatorConfig(this.state.settings), canvas, wasmUrl(), this.cancel?.buffer);
     this.set({ frameFallback: !transferred });
   }
 
@@ -236,6 +239,8 @@ export class ShellController {
   }
 
   stop(): void {
+    // Interrupts a decompression the worker is blocked in; the worker clears it when it handles the stop.
+    this.cancel?.set();
     this.client?.stop();
   }
 
@@ -352,6 +357,20 @@ export class ShellController {
     storeProfiles(list);
     const p = this.state.profile;
     this.set({ profiles: list, profile: p?.id === id ? { ...p, name: trimmed } : p });
+  }
+
+  /** Replaces a saved profile's mounts (e.g. to drop an archive URL so the mount is asked for instead). */
+  setProfileMounts(id: string, mounts: ProfileMount[]): void {
+    const list = this.state.profiles.map((x) => {
+      if (x.id !== id) return x;
+      const profile = { ...x.profile };
+      if (mounts.length) profile.mounts = mounts;
+      else delete profile.mounts;
+      return { ...x, profile };
+    });
+    storeProfiles(list);
+    const p = this.state.profile;
+    this.set({ profiles: list, profile: p?.id === id ? { ...p, mounts } : p });
   }
 
   deleteProfile(id: string): void {

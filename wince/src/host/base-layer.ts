@@ -57,6 +57,7 @@ export class BaseLayer {
     remote?: RemoteZipReader,
     private readonly sevenZip: SevenZipReader | null = null,
     private readonly onBusy?: (text: string | null) => void,
+    private readonly cancelled?: () => boolean,
   ) {
     this.readBlob = readBlob;
     this.cache = new BlockCache(readBlob);
@@ -118,7 +119,7 @@ export class BaseLayer {
     if (pos < 0) return new Uint8Array(0);
     const n = Math.min(len, node.size - pos);
     if (node.remote) {
-      this.remoteReader ??= new RemoteZipReader(syncXhrRangeFetcher(), { readBlob: this.readBlob, onBusy: this.onBusy, nameOf: (e) => this.remoteNames.get(e) ?? 'a file' });
+      this.remoteReader ??= new RemoteZipReader(syncXhrRangeFetcher(), { readBlob: this.readBlob, onBusy: this.onBusy, cancelled: this.cancelled, nameOf: (e) => this.remoteNames.get(e) ?? 'a file' });
       return this.remoteReader.read(node.remote, pos, n);
     }
     if (node.sevenZip) {

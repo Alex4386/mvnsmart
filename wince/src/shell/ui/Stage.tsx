@@ -166,10 +166,20 @@ export function Stage({ ctrl, emptyActions, immersive = false, onExitImmersive, 
                 {(!state.mounts.length || waitingFor) && <EmptyContent>{emptyActions}</EmptyContent>}
               </Empty>
             )}
+            {/* Pointer events stay out of the screen: it captures the pointer, which would swallow the button's click. */}
             {state.busy && (
-              <div role="status" className="pointer-events-none absolute inset-x-2 bottom-2 flex items-center gap-2 rounded-md bg-black/75 px-2 py-1.5 text-xs text-white">
+              <div
+                role="status"
+                onPointerDown={(e) => e.stopPropagation()}
+                className="absolute inset-x-2 bottom-2 flex items-center gap-2 rounded-md bg-black/75 px-2 py-1.5 text-xs text-white"
+              >
                 <Spinner className="size-3.5 shrink-0" />
-                <span className="min-w-0 truncate">{state.busy}</span>
+                <span className="min-w-0 flex-1 truncate">{state.busy}</span>
+                {state.running && (
+                  <button type="button" className="shrink-0 rounded border border-white/40 px-1.5 py-0.5 hover:bg-white/15" onClick={() => ctrl.stop()}>
+                    Stop
+                  </button>
+                )}
               </div>
             )}
           </div>

@@ -12,6 +12,7 @@ import type { SevenZipArchive, SevenZipEntry } from '../shared/protocol';
 import { SEVENZIP_BLOB_PART, SEVENZIP_FETCH_CHUNK, SEVENZIP_PROGRESS_MS } from './constants';
 import type { BlobReader } from './read-cache';
 import { type RangeFetcher, type RemoteBlobStore, sharedRemoteBlobs, syncXhrRangeFetcher } from './remote-zip';
+import { CancelledError } from '../shared/cancel';
 import { type ByteSource, SevenZipSession } from './sevenzip';
 
 export interface SevenZipReaderOptions {
@@ -22,6 +23,8 @@ export interface SevenZipReaderOptions {
   /** Progress of a running extraction; null when it ends. */
   onBusy?: (text: string | null) => void;
   now?: () => number;
+  /** Polled while extracting: true aborts 7-Zip (the extraction is redone on the next read). */
+  cancelled?: () => boolean;
   /** Overrides how an archive's bytes are read (default: the File through readBlob, or the URL through fetchRange). */
   sourceFor?: (a: SevenZipArchive) => ByteSource;
 }
@@ -98,6 +101,7 @@ export class SevenZipReader {
   private readonly onBusy: (text: string | null) => void;
   private readonly now: () => number;
   private readonly sourceFor: ((a: SevenZipArchive) => ByteSource) | undefined;
+  private readonly cancelled: () => boolean;
 
   constructor(
     private readonly session: SevenZipSession,
@@ -109,6 +113,7 @@ export class SevenZipReader {
     this.onBusy = opts.onBusy ?? (() => undefined);
     this.now = opts.now ?? (() => Date.now());
     this.sourceFor = opts.sourceFor;
+    this.cancelled = opts.cancelled ?? (() => false);
   }
 
   /** Makes an entry known (its block's file list drives what is extracted together). */
@@ -176,7 +181,7 @@ export class SevenZipReader {
     };
     report(true);
     try {
-      this.session.extract(st.path, [...byPath.keys()], (path, chunk) => {
+      this.session.extract(st.path, [...byPath.keys()], this.cancelled, (path, chunk) => {
         if (!byPath.has(path)) return;
         let p = parts.get(path);
         if (!p) {
@@ -194,6 +199,9 @@ export class SevenZipReader {
         got += chunk.length;
         report(false);
       });
+    } catch (e) {
+      if (this.cancelled()) throw new CancelledError(`Extracting ${target.path} from ${st.archive.name} was cancelled`);
+      throw e;
     } finally {
       this.onBusy(null);
     }

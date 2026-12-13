@@ -6,7 +6,7 @@ import { Toaster } from '@/components/ui/sonner';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
-import { CE_ROOT } from './constants';
+import { CE_ROOT, USER_ACTIVATION_EVENTS } from './constants';
 import type { ShellController } from './controller';
 import { canPickFolder } from './mount';
 import { splitCommandLine } from './mount-paths';
@@ -57,6 +57,24 @@ export function App({ ctrl }: { ctrl: ShellController }) {
 
   // A fresh mount is where the user wants to look next.
   const lastMount = state.mounts.at(-1)?.cePath;
+  // A user gesture anywhere: lets the GPS source ask for location access and (re)starts audio, which Safari allows
+  // only in a gesture, also after the page was in the background. Touch activates on the release, not the press.
+  useEffect(() => {
+    const onGesture = () => {
+      ctrl.gps.userGesture();
+      ctrl.audio.unlock();
+    };
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') ctrl.audio.wake();
+    };
+    for (const t of USER_ACTIVATION_EVENTS) window.addEventListener(t, onGesture, true);
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      for (const t of USER_ACTIVATION_EVENTS) window.removeEventListener(t, onGesture, true);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [ctrl]);
+
   useEffect(() => {
     if (lastMount) setPath(lastMount);
   }, [lastMount]);

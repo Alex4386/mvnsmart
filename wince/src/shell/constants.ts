@@ -96,6 +96,11 @@ export const WAVE_VOLUME_CHANNEL_MAX = 0xffff;
 export const WAVE_MIN_RATE = 3000;
 /** How far ahead a waveOut stream starts after an underrun, so the following buffers join without gaps. */
 export const WAVE_START_LEAD_S = 0.05;
+/**
+ * Events that grant user activation (HTML spec): a touch counts on its release (pointerup/touchend/click), a mouse
+ * on the press. Audio and Safari's location prompt start only inside one of these.
+ */
+export const USER_ACTIVATION_EVENTS = ['pointerdown', 'pointerup', 'touchend', 'click', 'keydown'] as const;
 
 export const ZOOM_OPTIONS = ['1', '2', '3', 'fit'] as const;
 export type ZoomOption = (typeof ZOOM_OPTIONS)[number];

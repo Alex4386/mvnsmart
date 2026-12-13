@@ -34,7 +34,7 @@ export class EmulatorClient {
    * from the main thread again); otherwise the worker posts 'frame' messages.
    * Returns true if the canvas was transferred.
    */
-  init(config: EmulatorConfig, canvas: HTMLCanvasElement | null, wasmUrl: string): boolean {
+  init(config: EmulatorConfig, canvas: HTMLCanvasElement | null, wasmUrl: string, cancel?: SharedArrayBuffer): boolean {
     this.wasmUrl = wasmUrl;
     let offscreen: OffscreenCanvas | undefined;
     if (canvas && typeof canvas.transferControlToOffscreen === 'function') {
@@ -42,7 +42,7 @@ export class EmulatorClient {
       canvas.height = config.screenHeight;
       offscreen = canvas.transferControlToOffscreen();
     }
-    const msg: ToWorker = { type: 'init', config, canvas: offscreen, wasmUrl };
+    const msg: ToWorker = { type: 'init', config, canvas: offscreen, wasmUrl, cancel };
     this.worker.postMessage(msg, offscreen ? [offscreen] : []);
     return !!offscreen;
   }

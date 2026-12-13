@@ -1,5 +1,5 @@
 /** Profile dialogs: save or export the current setup, and the list of saved profiles (apply, rename, export, delete). */
-import { Check, Download, FileUp, Pencil, Play, Trash2, X } from 'lucide-react';
+import { Check, Download, FileUp, Pencil, Play, Trash2, Unlink, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Badge } from '@/components/reui/badge';
 import { Button } from '@/components/ui/button';
@@ -10,7 +10,7 @@ import { Label } from '@/components/ui/label';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import type { ShellController } from '../controller';
 import { pluginCount } from '../host-dlls';
-import type { Autorun, DeviceProfile, SavedProfile } from '../profiles';
+import { type Autorun, type DeviceProfile, type ProfileMount, type SavedProfile, withoutUrl } from '../profiles';
 import { useShell } from './hooks';
 import type { ProfileActions } from './use-profiles';
 
@@ -133,6 +133,8 @@ function ProfileRow({ ctrl, saved, active, profiles, onApplied }: { ctrl: ShellC
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(saved.name);
   const a = saved.profile.autorun;
+  const mounts = saved.profile.mounts ?? [];
+  const setMounts = (next: ProfileMount[]) => ctrl.setProfileMounts(saved.id, next);
   return (
     <li className="flex flex-col gap-1.5 rounded-lg border p-2.5">
       <div className="flex items-center gap-2">
@@ -193,6 +195,40 @@ function ProfileRow({ ctrl, saved, active, profiles, onApplied }: { ctrl: ShellC
           </Badge>
         ))}
       </div>
+      {mounts.length > 0 && (
+        <ul className="flex flex-col gap-0.5 text-xs">
+          {mounts.map((m, i) => (
+            <li key={m.cePath} className="flex min-w-0 items-center gap-2 font-mono">
+              <span className="shrink-0">{m.cePath}</span>
+              <span className="min-w-0 flex-1 truncate text-muted-foreground" title={m.url}>
+                {m.url ?? m.hostDir ?? '(asked for)'}
+              </span>
+              {m.url && (
+                <Button
+                  size="icon-sm"
+                  variant="ghost"
+                  className="size-6"
+                  aria-label={`Stop loading ${m.cePath} from its URL`}
+                  title="Stop loading from the URL (the folder or archive is asked for instead)"
+                  onClick={() => setMounts(mounts.map((x, j) => (j === i ? withoutUrl(x) : x)))}
+                >
+                  <Unlink />
+                </Button>
+              )}
+              <Button
+                size="icon-sm"
+                variant="ghost"
+                className="size-6"
+                aria-label={`Remove mount ${m.cePath}`}
+                title="Remove this mount from the profile"
+                onClick={() => setMounts(mounts.filter((_, j) => j !== i))}
+              >
+                <X />
+              </Button>
+            </li>
+          ))}
+        </ul>
+      )}
       {a && <p className="truncate font-mono text-xs text-muted-foreground">▶ {a.exe}{a.args ? ` ${a.args}` : ''}</p>}
     </li>
   );

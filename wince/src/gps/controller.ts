@@ -32,6 +32,9 @@ export class GpsController {
   private error: string | null = null;
   private lastFix: GpsFix | null = null;
   private sentCount = 0;
+  /** The browser source was asked again from a user gesture since it started. */
+  private askedInGesture = false;
+  private gotBrowserFix = false;
   private timer: ReturnType<typeof setInterval> | null = null;
   private listeners = new Set<(s: GpsStatus) => void>();
 
@@ -45,9 +48,11 @@ export class GpsController {
     if (mode === this.mode) return;
     this.mode = mode;
     this.error = null;
+    this.askedInGesture = false;
     if (mode === 'browser') {
       this.geo = new GeolocationSource({
         onFix: (f) => {
+          this.gotBrowserFix = true;
           this.browserFix = f;
           this.browserFixAt = Date.now();
           this.error = null;
@@ -76,6 +81,24 @@ export class GpsController {
       this.tick();
     }
     this.emit();
+  }
+
+  /** Asks for location access again (call from a click or tap: Safari prompts only then). */
+  requestPermission(): void {
+    if (this.mode !== 'browser' || !this.geo || this.permission === 'insecure' || this.permission === 'unsupported') return;
+    this.askedInGesture = true;
+    this.error = null;
+    this.geo.request();
+    this.emit();
+  }
+
+  /**
+   * Call from every user gesture: the first one after the browser source started without access asks again, so a
+   * mode restored at page load still gets its permission prompt.
+   */
+  userGesture(): void {
+    if (this.mode !== 'browser' || this.askedInGesture || this.gotBrowserFix || this.permission === 'granted') return;
+    this.requestPermission();
   }
 
   /** Call after changing the simulator so the panel and the stream update immediately. */

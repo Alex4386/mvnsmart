@@ -86,7 +86,28 @@ export function GpsPanel({ ctrl }: { ctrl: ShellController }) {
 
       <section aria-label="Current fix" className="rounded-lg border p-3 font-mono text-xs">
         {st.mode === 'off' && <p className="text-muted-foreground">GPS is off; the COM port delivers no data.</p>}
-        {st.mode === 'browser' && <p className="text-muted-foreground">Permission: {st.permission}</p>}
+        {st.mode === 'browser' && (
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="text-muted-foreground">Permission: {st.permission}</p>
+            {st.permission !== 'granted' && st.permission !== 'insecure' && st.permission !== 'unsupported' && !st.fix && (
+              <Button variant="outline" size="xs" onClick={() => ctrl.gps.requestPermission()}>
+                <MapPin />
+                Allow location access
+              </Button>
+            )}
+          </div>
+        )}
+        {st.mode === 'browser' && st.permission === 'denied' && (
+          <div className="text-muted-foreground">
+            <p>Location access is blocked. Check, then press the button again (Safari may need a reload):</p>
+            <ul className="list-disc pl-4">
+              <li>This site: Safari ᴀA → Website Settings → Location; Chrome: the icon left of the address.</li>
+              <li>iPhone/iPad: Settings → Privacy &amp; Security → Location Services → on, and Safari Websites → While Using.</li>
+              <li>Mac: System Settings → Privacy &amp; Security → Location Services → the browser on.</li>
+              <li>Windows: Settings → Privacy &amp; security → Location → on, and desktop apps allowed.</li>
+            </ul>
+          </div>
+        )}
         {st.error && <p className="text-destructive">{st.error}</p>}
         {st.mode !== 'off' && !st.fix && <p className="text-warning">No fix (sending empty sentences)</p>}
         {st.fix && (

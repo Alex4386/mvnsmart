@@ -122,6 +122,7 @@ export const SEVENZIP_LIST_FILE = '/select.txt';
 export const SEVENZIP_ARCHIVE_MODE = 0o100444;
 /** EINVAL, as an Emscripten errno. */
 export const EMSCRIPTEN_EINVAL = 28;
+export const EMSCRIPTEN_EIO = 29;
 /** lseek whence values. */
 export const SEEK_SET = 0;
 export const SEEK_CUR = 1;

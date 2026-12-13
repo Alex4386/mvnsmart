@@ -87,4 +87,52 @@ describe('audio player', () => {
     p.stop(null);
     expect(a.playing()).toBe(0);
   });
+
+  it('resumes a suspended context on a gesture and replaces one that stays interrupted', async () => {
+    const made: Array<{ state: string; resumes: number; closed: boolean; recover: boolean }> = [];
+    class StuckCtx {
+      rec = { state: 'suspended', resumes: 0, closed: false, recover: made.length > 0 };
+      sampleRate = 44100;
+      destination = {};
+      constructor() {
+        made.push(this.rec);
+      }
+      get state() {
+        return this.rec.state;
+      }
+      createGain() {
+        return { gain: { value: 1 }, connect() {} };
+      }
+      createBuffer() {
+        return {};
+      }
+      createBufferSource() {
+        return { connect() {}, disconnect() {}, start() {}, onended: null };
+      }
+      resume() {
+        this.rec.resumes++;
+        if (this.rec.recover) this.rec.state = 'running';
+        return Promise.resolve();
+      }
+      close() {
+        this.rec.closed = true;
+        this.rec.state = 'closed';
+        return Promise.resolve();
+      }
+    }
+    vi.stubGlobal('AudioContext', StuckCtx);
+    const p = new AudioPlayer(() => undefined);
+    p.unlock(); // the first context never leaves 'suspended' (like iOS after an interruption)
+    await flush();
+    expect(made).toHaveLength(1);
+    expect(made[0].resumes).toBe(1);
+    p.unlock(); // next gesture: a fresh context, resumed inside the gesture
+    await flush();
+    expect(made).toHaveLength(2);
+    expect(made[0].closed).toBe(true);
+    expect(made[1].state).toBe('running');
+    p.unlock(); // running: nothing more to do
+    expect(made).toHaveLength(2);
+    expect(made[1].resumes).toBe(1);
+  });
 });
