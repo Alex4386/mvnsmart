@@ -1,5 +1,5 @@
 /**
- * Messages between the main thread (shell UI, src/shell + src/gps) and the emulator worker (src/worker).
+ * Messages between the main thread (shell UI, src/shell + src/gps) and the emulator worker (src/host/worker.ts).
  * Everything here must be structured-cloneable.
  */
 
@@ -82,9 +82,24 @@ export interface DirEntry {
 
 export type LogLevel = 'debug' | 'info' | 'warn' | 'error';
 
+export interface LogRecord {
+  level: LogLevel;
+  source: string;
+  text: string;
+  /** ms since epoch */
+  time: number;
+}
+
 export type FromWorker =
+  /** The wasm is loaded and an emulator exists (sent after every successful init). */
   | { type: 'ready' }
+  /** init failed (e.g. wince.wasm missing); the message is meant for the user. */
+  | { type: 'initError'; message: string }
   | { type: 'log'; level: LogLevel; source: string; text: string }
+  /** Log lines batched by the worker (the emulator can log thousands of lines per second). */
+  | { type: 'logs'; lines: LogRecord[] }
+  /** Result of a 'mount': persistent = writes go to OPFS, otherwise to memory for this session only. */
+  | { type: 'mounted'; cePath: string; ok: boolean; persistent: boolean; error?: string }
   | { type: 'listResult'; reqId: number; entries: DirEntry[] | null; error?: string }
   | { type: 'state'; state: 'idle' | 'running' | 'exited' | 'crashed'; detail?: string }
   /** Sent only when no OffscreenCanvas was given in init: a full RGBA frame. */
@@ -92,5 +107,6 @@ export type FromWorker =
   | { type: 'audio'; op: 'play'; id: number; wav: ArrayBuffer; loop: boolean }
   | { type: 'audio'; op: 'stop'; id: number | null }
   | { type: 'audio'; op: 'volume'; value: number }
+  /** About once a second while running: mips and apiCalls as reported by the emulator, frames = presents in the last second. */
   | { type: 'stats'; mips: number; frames: number; apiCalls: number }
   | { type: 'crash'; reason: string; pc: number; regs: number[]; backtrace: string[] };
