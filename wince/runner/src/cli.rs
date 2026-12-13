@@ -17,7 +17,8 @@ OPTIONS:
   --list CEPATH            List a guest directory (after mounting) and exit unless --run is given
   --seconds N              Wall-clock budget in seconds (default 30)
   --max-insns N            Stop after N guest instructions
-  --trace-api              Log every HLE API call (slow)
+  --trace-api              Log every HLE API call (slow; needs --log-level debug)
+  --trace-from N           Like --trace-api, but only once N guest instructions have run
   --gps-nmea FILE          Feed NMEA sentences from FILE, one epoch per second
   --tap X,Y@SECONDS        Tap the screen at (X,Y) SECONDS after start (repeatable)
   --screen WxH             Screen size (default 480x272)
@@ -48,6 +49,7 @@ pub struct Options {
     pub seconds: f64,
     pub max_insns: Option<u64>,
     pub trace_api: bool,
+    pub trace_from: Option<u64>,
     pub gps_nmea: Option<PathBuf>,
     pub taps: Vec<Tap>,
     pub screen: (u32, u32),
@@ -70,6 +72,7 @@ impl Default for Options {
             seconds: DEFAULT_SECONDS,
             max_insns: None,
             trace_api: false,
+            trace_from: None,
             gps_nmea: None,
             taps: Vec::new(),
             screen: (480, 272),
@@ -155,6 +158,7 @@ pub fn parse(args: &[String]) -> Result<Options, String> {
             }
             "--max-insns" => o.max_insns = Some(num(flag, &val()?)?),
             "--trace-api" => o.trace_api = true,
+            "--trace-from" => o.trace_from = Some(num(flag, &val()?)?),
             "--gps-nmea" => o.gps_nmea = Some(PathBuf::from(val()?)),
             "--tap" => o.taps.push(parse_tap(&val()?)?),
             "--screen" => o.screen = parse_screen(&val()?)?,

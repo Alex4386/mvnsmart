@@ -86,12 +86,17 @@ fn poll_waits(emu: &mut Emu) {
     }
 }
 
+/// CE scheduling: only runnable threads of the highest priority (lowest value) run; equal priorities round-robin.
+/// A lower-priority thread never preempts a runnable higher-priority one, and programs rely on that for mutual
+/// exclusion between threads of different priorities.
 fn pick_next(emu: &Emu) -> Option<ThreadId> {
     let th = &emu.kernel.threads.map;
     let depth = emu.kernel.sched.cg_depth;
+    let best = th.values().filter(|t| runnable(t, depth)).map(|t| t.priority).min()?;
+    let eligible = |t: &Thread| t.priority == best && runnable(t, depth);
     let last = emu.kernel.sched.rr_last;
-    let after = th.range(last.wrapping_add(1)..).find(|(_, t)| runnable(t, depth)).map(|(&id, _)| id);
-    after.or_else(|| th.range(..=last).find(|(_, t)| runnable(t, depth)).map(|(&id, _)| id))
+    let after = th.range(last.wrapping_add(1)..).find(|(_, t)| eligible(t)).map(|(&id, _)| id);
+    after.or_else(|| th.range(..=last).find(|(_, t)| eligible(t)).map(|(&id, _)| id))
 }
 
 fn earliest_deadline(emu: &Emu) -> Option<f64> {

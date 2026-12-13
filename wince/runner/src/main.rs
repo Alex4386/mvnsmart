@@ -142,6 +142,9 @@ fn run(o: cli::Options) -> i32 {
                 emu.input(ev);
             }
         }
+        if o.trace_from.is_some_and(|n| insn_count(&emu) >= n) {
+            emu.cfg.trace_api = true;
+        }
         let r = emu.step(STEP_BUDGET_MS);
         steps += 1;
         if o.max_insns.is_some_and(|m| insn_count(&emu) >= m) {
