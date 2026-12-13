@@ -198,16 +198,19 @@ pub fn apply_relocations(img: &mut [u8], pe: &PeFile, new_base: u32) -> Result<R
         return Err(format!("image has no relocations and cannot move from 0x{:08X} to 0x{new_base:08X}", pe.image_base));
     }
     let dir = pe.dir(IMAGE_DIRECTORY_ENTRY_BASERELOC);
-    let mut off = dir.rva as usize;
-    let end = dir.rva.saturating_add(dir.size) as usize;
-    while off + IMAGE_SIZEOF_BASE_RELOCATION as usize <= end {
-        let page = rd32(img, off).ok_or("relocation block outside the image")?;
-        let block = rd32(img, off + 4).ok_or("relocation block outside the image")? as usize;
-        if block < IMAGE_SIZEOF_BASE_RELOCATION as usize {
+    let hdr = IMAGE_SIZEOF_BASE_RELOCATION as u64;
+    // u64 offsets: a malformed SizeOfBlock must not wrap around (usize is 32-bit on wasm32) and loop forever.
+    let mut off = dir.rva as u64;
+    let end = dir.rva as u64 + dir.size as u64;
+    while off + hdr <= end {
+        let o = off as usize;
+        let page = rd32(img, o).ok_or("relocation block outside the image")?;
+        let block = rd32(img, o + 4).ok_or("relocation block outside the image")? as u64;
+        if block < hdr {
             break;
         }
-        let mut e = off + IMAGE_SIZEOF_BASE_RELOCATION as usize;
-        let block_end = (off + block).min(end);
+        let block_end = (off + block).min(end) as usize;
+        let mut e = o + hdr as usize;
         while e + 2 <= block_end {
             let v = rd16(img, e).ok_or("relocation entry outside the image")?;
             let (ty, rva) = (v >> 12, page.wrapping_add((v & 0xFFF) as u32));
@@ -220,6 +223,19 @@ pub fn apply_relocations(img: &mut [u8], pe: &PeFile, new_base: u32) -> Result<R
                     wr16(img, at, (v >> 16) as u16)
                 }),
                 IMAGE_REL_BASED_LOW => rd16(img, at).is_some_and(|l| wr16(img, at, (l as u32).wrapping_add(delta) as u16)),
+                IMAGE_REL_BASED_HIGHADJ => {
+                    // Occupies two slots: the next one holds the signed low half of the 32-bit value. The high
+                    // half is rounded (+0x8000) so that high:low still adds up after the move (PE/COFF spec).
+                    e += 2;
+                    if e + 2 > block_end {
+                        return Err(format!("HIGHADJ relocation at rva 0x{rva:X} lacks its second slot"));
+                    }
+                    let lo = rd16(img, e).ok_or("relocation entry outside the image")? as i16 as i32 as u32;
+                    rd16(img, at).is_some_and(|h| {
+                        let v = ((h as u32) << 16).wrapping_add(lo).wrapping_add(delta).wrapping_add(0x8000);
+                        wr16(img, at, (v >> 16) as u16)
+                    })
+                }
                 _ => {
                     st.unsupported.push((ty, rva));
                     true
@@ -228,7 +244,7 @@ pub fn apply_relocations(img: &mut [u8], pe: &PeFile, new_base: u32) -> Result<R
             if !ok {
                 return Err(format!("relocation at rva 0x{rva:X} lies outside the image"));
             }
-            if matches!(ty, IMAGE_REL_BASED_HIGH | IMAGE_REL_BASED_LOW | IMAGE_REL_BASED_HIGHLOW) {
+            if matches!(ty, IMAGE_REL_BASED_HIGH | IMAGE_REL_BASED_LOW | IMAGE_REL_BASED_HIGHLOW | IMAGE_REL_BASED_HIGHADJ) {
                 st.applied += 1;
             }
             e += 2;

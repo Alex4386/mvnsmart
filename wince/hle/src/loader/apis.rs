@@ -18,6 +18,8 @@ pub fn register(t: &mut ApiTable) {
     t.def(COREDLL, "GetModuleFileNameW", get_module_file_name_w);
     t.def(COREDLL, "DisableThreadLibraryCalls", disable_thread_library_calls);
     t.def(COREDLL, "FindResourceW", find_resource_w);
+    // Ordinal 531: the undecorated name CE kept for FindResourceW (CE has no ANSI resource APIs).
+    t.def(COREDLL, "FindResource", find_resource_w);
     t.def(COREDLL, "LoadResource", load_resource);
     t.def(COREDLL, "SizeofResource", sizeof_resource);
 }

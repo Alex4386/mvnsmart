@@ -57,14 +57,22 @@ pub fn dir_of(path: &str) -> &str {
     path.rfind(['\\', '/']).map_or("", |i| &path[..i])
 }
 
-/// Appends ".dll" when the file name has no extension (LoadLibrary's default extension).
+/// Appends ".dll" when the file name has no extension (LoadLibrary's default extension). A trailing '.' means
+/// "no extension" and is dropped instead.
 pub fn with_dll_ext(name: &str) -> String {
+    if let Some(stem) = name.strip_suffix('.') {
+        return stem.to_string();
+    }
     if file_name(name).contains('.') { name.to_string() } else { format!("{name}.dll") }
 }
 
 /// True if module file name `module` (lower-case, with extension) is what `query` names, with or without ".dll".
 pub fn name_matches(module: &str, query: &str) -> bool {
     let q = file_name(query).to_lowercase();
+    if let Some(stem) = q.strip_suffix('.') {
+        // "foo." names exactly "foo": the trailing dot suppresses the default ".dll".
+        return module == stem;
+    }
     module == q || module.strip_suffix(".dll") == Some(q.as_str())
 }
 
@@ -206,6 +214,9 @@ pub fn load_image(emu: &mut Emu, bytes: &[u8], path: &str, is_exe: bool, ctx: &m
     let name = file_name(path).to_lowercase();
     let bad = |e: String| LoadErr::new(ERROR_BAD_EXE_FORMAT, format!("{name}: {e}"));
     let pe = pe::parse(bytes).map_err(bad)?;
+    if is_exe && pe.is_dll() {
+        return Err(bad("is a DLL, not an executable".into()));
+    }
     let mut img = pe::build_image(bytes, &pe).map_err(bad)?;
     let base = choose_base(emu, &pe, is_exe).map_err(|e| LoadErr::new(ERROR_MOD_NOT_FOUND, format!("{name}: {e}")))?;
     let st = pe::apply_relocations(&mut img, &pe, base).map_err(bad)?;
@@ -260,7 +271,7 @@ pub fn load_by_name(emu: &mut Emu, name: &str, importer_dir: Option<&str>, ctx: 
     if let Some(dll) = hle_dll(name) {
         return Ok(ensure_hle(emu, dll, false));
     }
-    if let Some(h) = find_loaded(emu, &with_dll_ext(name)).or_else(|| find_loaded(emu, name)) {
+    if let Some(h) = find_loaded(emu, name) {
         let m = emu.loader.modules.get_mut(&h).expect("found");
         if !m.info.is_exe {
             m.refcount += 1;
@@ -367,8 +378,22 @@ pub fn bind_imports(emu: &mut Emu, base: u32, ctx: &mut LoadCtx) {
             }
         }
     }
-    if let Some(m) = emu.loader.modules.get_mut(&base) {
-        m.deps.extend(deps);
+    adopt_deps(emu, base, deps);
+}
+
+/// Records the references in `deps`, taken on behalf of module `h`, in its dependency list. A reference on `h`
+/// itself (a self-import or self-forwarder) or a second one on a module `h` already depends on is dropped again:
+/// the first would keep `h` loaded forever, the second would make the list grow on every GetProcAddress.
+pub fn adopt_deps(emu: &mut Emu, h: u32, deps: Vec<u32>) {
+    for d in deps {
+        let keep = d != h && emu.loader.modules.get(&h).is_some_and(|m| !m.deps.contains(&d));
+        if keep {
+            if let Some(m) = emu.loader.modules.get_mut(&h) {
+                m.deps.push(d);
+            }
+        } else {
+            release(emu, d);
+        }
     }
 }
 

@@ -136,11 +136,16 @@ pub fn get_proc_address(emu: &mut Emu, hmod: u32, proc_name: ProcName) -> u32 {
     let mut ctx = LoadCtx::default();
     let mut deps = Vec::new();
     let r = modules::resolve_export(emu, h, proc_name, &mut ctx, &mut deps, 0, true).unwrap_or(0);
-    if let Some(m) = emu.loader.modules.get_mut(&h) {
-        m.deps.extend(deps);
-    }
     if modules::run_attach(emu, &ctx.order).is_err() {
         emu.log(LogLevel::Warn, LOG_SRC, "GetProcAddress: DllMain of a forwarder target failed");
+    }
+    if r == 0 {
+        // A failed lookup keeps nothing it loaded along a forwarder chain.
+        for d in deps {
+            modules::release(emu, d);
+        }
+    } else {
+        modules::adopt_deps(emu, h, deps);
     }
     r
 }
