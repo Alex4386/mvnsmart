@@ -1,33 +1,41 @@
-//! CPU state, the run loop, exits, flag helpers and guest memory access with ARM920T semantics.
+//! CPU state, the public Core API, the run loop, exits and flag helpers.
 
 use crate::abi::*;
 use crate::mem::{CodePage, Mem};
 
-/// Returned (as Err) by an instruction that ended the run. The exit details are in Core::exit_*.
+/// Returned (as Err) by an instruction that ended the run. The details are in Core::exit_*.
 #[derive(Debug)]
 pub struct Stop;
 pub type Res = Result<(), Stop>;
 
+const CPSR_FLAGS: u32 = CPSR_N | CPSR_Z | CPSR_C | CPSR_V;
+
+/// One ARMv4T user-mode CPU with its own page table and frame arena. Instances are independent.
 pub struct Core {
-    pub r: [u32; 16],
-    pub n: bool,
-    pub z: bool,
-    pub c: bool,
-    pub v: bool,
-    pub t: bool,
+    /// r15 holds the address of the next instruction between instructions; while an instruction executes it holds
+    /// the instruction address + 4 (ARM) or + 2 (Thumb).
+    pub(crate) r: [u32; 16],
+    pub(crate) n: bool,
+    pub(crate) z: bool,
+    pub(crate) c: bool,
+    pub(crate) v: bool,
+    pub(crate) t: bool,
     /// CPSR bits other than NZCV and T (mode, I, F, ...).
-    pub cpsr_rest: u32,
-    pub mem: Mem,
-    pub exit_reason: u32,
-    pub exit_arg0: u32,
-    pub exit_arg1: u32,
+    cpsr_rest: u32,
+    pub(crate) mem: Mem,
+    exit_reason: u32,
+    exit_arg0: u32,
+    exit_arg1: u32,
+    insns: u64,
+    breakpoint: u32,
 }
 
-const CPSR_FLAGS: u32 = CPSR_N | CPSR_Z | CPSR_C | CPSR_V;
+// SAFETY: Core exclusively owns the memory behind its raw pointers (arena chunks and TLB entries into them).
+unsafe impl Send for Core {}
 
 impl Core {
     pub fn new() -> Core {
-        let mut c = Core {
+        Core {
             r: [0; 16],
             n: false,
             z: false,
@@ -39,13 +47,23 @@ impl Core {
             exit_reason: EXIT_BUDGET,
             exit_arg0: 0,
             exit_arg1: 0,
-        };
-        for i in 0..STATE_WORDS {
-            c.mem.state_set(i, 0);
+            insns: 0,
+            breakpoint: BREAKPOINT_NONE,
         }
-        c.mem.state_set(ST_CPSR, CPSR_MODE_USER);
-        c.mem.state_set(ST_BREAKPOINT, 0xffff_ffff);
-        c
+    }
+
+    // ───────────── public API ─────────────
+
+    /// Register r0..r15. r15 is the address of the next instruction. Panics if i > 15.
+    #[inline]
+    pub fn reg(&self, i: usize) -> u32 {
+        self.r[i]
+    }
+
+    /// Sets r0..r15. Setting r15 does not change the instruction set state (see set_cpsr / branch_to).
+    #[inline]
+    pub fn set_reg(&mut self, i: usize, v: u32) {
+        self.r[i] = v;
     }
 
     pub fn cpsr(&self) -> u32 {
@@ -66,64 +84,117 @@ impl Core {
         self.cpsr_rest = v & !(CPSR_FLAGS | CPSR_T);
     }
 
-    /// Copies registers from the shared state block.
-    pub fn load_state(&mut self) {
-        for i in 0..16 {
-            self.r[i] = self.mem.state_get(ST_R0 + i);
-        }
-        let cpsr = self.mem.state_get(ST_CPSR);
-        self.set_cpsr(cpsr);
+    /// Sets PC and the T bit from an interworking address (bit 0 set = Thumb), like BX.
+    pub fn branch_to(&mut self, addr: u32) {
+        self.bx(addr);
     }
 
-    /// Copies registers, the exit and the instruction count back to the shared state block.
-    pub fn save_state(&mut self, executed: u64) {
-        for i in 0..16 {
-            let v = self.r[i];
-            self.mem.state_set(ST_R0 + i, v);
-        }
-        let cpsr = self.cpsr();
-        self.mem.state_set(ST_CPSR, cpsr);
-        self.mem.state_set(ST_EXIT_REASON, self.exit_reason);
-        self.mem.state_set(ST_EXIT_ARG0, self.exit_arg0);
-        self.mem.state_set(ST_EXIT_ARG1, self.exit_arg1);
-        let total = ((self.mem.state_get(ST_INSN_HI) as u64) << 32 | self.mem.state_get(ST_INSN_LO) as u64)
-            .wrapping_add(executed);
-        self.mem.state_set(ST_INSN_LO, total as u32);
-        self.mem.state_set(ST_INSN_HI, (total >> 32) as u32);
+    /// (arg0, arg1) of the last exit; see the EXIT_* constants.
+    pub fn exit_args(&self) -> (u32, u32) {
+        (self.exit_arg0, self.exit_arg1)
     }
 
-    /// Executes up to max instructions. The breakpoint is not checked for the first instruction of a call, so a run
-    /// can always continue from a breakpoint it stopped at.
+    /// Reason of the last exit (also returned by run).
+    pub fn exit_reason(&self) -> u32 {
+        self.exit_reason
+    }
+
+    /// Instructions executed since creation (instructions that exited with a fault/undef/SWI/BKPT do not count).
+    pub fn insn_count(&self) -> u64 {
+        self.insns
+    }
+
+    /// run() exits with EXIT_BREAKPOINT before executing the instruction at addr (except as the first instruction
+    /// of a run). BREAKPOINT_NONE disables it.
+    pub fn set_breakpoint(&mut self, addr: u32) {
+        self.breakpoint = addr;
+    }
+
+    pub fn breakpoint(&self) -> u32 {
+        self.breakpoint
+    }
+
+    pub fn pte(&self, addr: u32) -> u32 {
+        self.mem.pte(addr)
+    }
+
+    /// Sets the PTE of the page containing addr and drops its cached translations.
+    pub fn set_pte(&mut self, addr: u32, v: u32) {
+        self.mem.set_pte(addr, v);
+    }
+
+    /// A zeroed 4 KiB frame; returns its host offset, or 0 when out of memory.
+    pub fn alloc_frame(&mut self) -> u32 {
+        self.mem.arena.alloc_frame()
+    }
+
+    /// `n` zeroed frames, contiguous in host memory (host_slice can span them); 0 when out of memory. Each frame is
+    /// freed separately with free_frame.
+    pub fn alloc_frames(&mut self, n: u32) -> u32 {
+        self.mem.arena.alloc_frames(n)
+    }
+
+    /// Frees one frame. Unknown offsets and double frees are ignored.
+    pub fn free_frame(&mut self, off: u32) {
+        self.mem.arena.free_frame(off)
+    }
+
+    pub fn frames_in_use(&self) -> u32 {
+        self.mem.arena.frames_in_use()
+    }
+
+    /// Host bytes [off, off + len). Panics unless the range lies inside memory obtained from one alloc_frame /
+    /// alloc_frames call (more precisely: inside one arena chunk). See try_host_slice.
+    pub fn host_slice(&mut self, off: u32, len: usize) -> &mut [u8] {
+        match self.mem.arena.slice(off, len) {
+            Some(s) => s,
+            None => panic!("wince-core: host_slice({off:#x}, {len:#x}) is outside the frame arena"),
+        }
+    }
+
+    /// Like host_slice, but returns None for an invalid range.
+    pub fn try_host_slice(&mut self, off: u32, len: usize) -> Option<&mut [u8]> {
+        self.mem.arena.slice(off, len)
+    }
+
+    /// Host pointer of a host offset (null if it is not backed). Stable for the lifetime of the Core.
+    pub fn host_ptr(&self, off: u32) -> *mut u8 {
+        self.mem.arena.host(off).unwrap_or(core::ptr::null_mut())
+    }
+
+    /// Drops cached translations of [addr, addr + len). The core caches no decoded instructions, so this is only
+    /// needed when translations change behind set_pte's back; it is always safe to call.
+    pub fn invalidate(&mut self, addr: u32, len: u32) {
+        self.mem.invalidate(addr, len);
+    }
+
+    // ───────────── run loop ─────────────
+
+    /// Executes up to max instructions and returns the EXIT_* reason. The breakpoint is not checked for the first
+    /// instruction, so a run can always continue from the breakpoint it stopped at.
     pub fn run(&mut self, max: u32) -> u32 {
-        self.load_state();
-        self.mem.flush();
-        let bp = self.mem.state_get(ST_BREAKPOINT);
         self.exit_reason = EXIT_BUDGET;
         self.exit_arg0 = 0;
         self.exit_arg1 = 0;
-        let mut done: u32 = 0;
-        if max > 0 {
-            // First instruction outside the loop so the breakpoint check can skip it.
-            let pc = self.r[15];
-            if self.step(pc).is_err() {
-                self.r[15] = pc;
-            } else {
-                done = 1;
-                while done < max {
-                    let pc = self.r[15];
-                    if pc == bp {
-                        self.exit(EXIT_BREAKPOINT, pc, 0);
-                        break;
-                    }
-                    if self.step(pc).is_err() {
-                        self.r[15] = pc;
-                        break;
-                    }
-                    done += 1;
-                }
-            }
+        if max == 0 {
+            return EXIT_BUDGET;
         }
-        self.save_state(done as u64);
+        let bp = self.breakpoint;
+        let mut done: u32 = 0;
+        while done < max {
+            let pc = self.r[15];
+            if pc == bp && done != 0 {
+                self.exit(EXIT_BREAKPOINT, pc, 0);
+                break;
+            }
+            if self.step(pc).is_err() {
+                // Exits leave PC on the instruction (or, for traps and fetch faults, on the target).
+                self.r[15] = pc;
+                break;
+            }
+            done += 1;
+        }
+        self.insns += done as u64;
         self.exit_reason
     }
 
@@ -133,7 +204,7 @@ impl Core {
     }
 
     #[inline(always)]
-    pub fn exit(&mut self, reason: u32, a0: u32, a1: u32) -> Stop {
+    pub(crate) fn exit(&mut self, reason: u32, a0: u32, a1: u32) -> Stop {
         self.exit_reason = reason;
         self.exit_arg0 = a0;
         self.exit_arg1 = a1;
@@ -141,7 +212,8 @@ impl Core {
     }
 
     #[cold]
-    pub fn undef(&mut self, pc: u32, insn: u32) -> Res {
+    #[inline(never)]
+    pub(crate) fn undef(&mut self, pc: u32, insn: u32) -> Res {
         Err(self.exit(EXIT_UNDEF, pc, insn))
     }
 
@@ -158,34 +230,36 @@ impl Core {
     }
 
     #[inline(always)]
-    pub fn fetch32(&mut self, pc: u32) -> Result<u32, Stop> {
+    pub(crate) fn fetch32(&mut self, pc: u32) -> Result<u32, Stop> {
         if pc & !PAGE_MASK != self.mem.code_tag {
             self.code_miss(pc)?;
         }
         let off = (pc & PAGE_MASK & !3) as usize;
+        // SAFETY: code_host is the base of a valid page and off + 4 <= PAGE_SIZE.
         Ok(u32::from_le(unsafe { (self.mem.code_host.add(off) as *const u32).read_unaligned() }))
     }
 
     #[inline(always)]
-    pub fn fetch16(&mut self, pc: u32) -> Result<u32, Stop> {
+    pub(crate) fn fetch16(&mut self, pc: u32) -> Result<u32, Stop> {
         if pc & !PAGE_MASK != self.mem.code_tag {
             self.code_miss(pc)?;
         }
         let off = (pc & PAGE_MASK & !1) as usize;
+        // SAFETY: code_host is the base of a valid page and off + 2 <= PAGE_SIZE.
         Ok(u16::from_le(unsafe { (self.mem.code_host.add(off) as *const u16).read_unaligned() }) as u32)
     }
 
     // ───────────── flags ─────────────
 
     #[inline(always)]
-    pub fn set_nz(&mut self, r: u32) {
+    pub(crate) fn set_nz(&mut self, r: u32) {
         self.n = (r as i32) < 0;
         self.z = r == 0;
     }
 
     /// a + b + cin with NZCV.
     #[inline(always)]
-    pub fn adc_flags(&mut self, a: u32, b: u32, cin: bool) -> u32 {
+    pub(crate) fn adc_flags(&mut self, a: u32, b: u32, cin: bool) -> u32 {
         let (r1, c1) = a.overflowing_add(b);
         let (r, c2) = r1.overflowing_add(cin as u32);
         self.c = c1 | c2;
@@ -196,12 +270,12 @@ impl Core {
 
     /// a - b - !cin with NZCV (ARM carry = NOT borrow).
     #[inline(always)]
-    pub fn sbc_flags(&mut self, a: u32, b: u32, cin: bool) -> u32 {
+    pub(crate) fn sbc_flags(&mut self, a: u32, b: u32, cin: bool) -> u32 {
         self.adc_flags(a, !b, cin)
     }
 
     #[inline(always)]
-    pub fn cond_pass(&self, cond: u32) -> bool {
+    pub(crate) fn cond_pass(&self, cond: u32) -> bool {
         match cond {
             0x0 => self.z,
             0x1 => !self.z,
@@ -221,9 +295,9 @@ impl Core {
         }
     }
 
-    /// Writes PC from a load (LDR/LDM/POP): interworks on bit 0 (ARMv5 behaviour).
+    /// BX/BLX and interworking loads into PC (LDR pc, LDM {pc}, POP {pc}): bit 0 selects Thumb.
     #[inline(always)]
-    pub fn write_pc_interwork(&mut self, v: u32) {
+    pub(crate) fn bx(&mut self, v: u32) {
         if v & 1 != 0 {
             self.t = true;
             self.r[15] = v & !1;
@@ -231,146 +305,6 @@ impl Core {
             self.t = false;
             self.r[15] = v & !3;
         }
-    }
-
-    // ───────────── data access ─────────────
-
-    #[cold]
-    #[inline(never)]
-    pub fn dfault(&mut self, addr: u32, write: bool) -> Stop {
-        self.exit(EXIT_FAULT, addr, if write { FAULT_WRITE } else { 0 })
-    }
-
-    #[inline(always)]
-    pub fn rp(&mut self, addr: u32) -> Result<*mut u8, Stop> {
-        match self.mem.rptr(addr) {
-            Some(p) => Ok(p),
-            None => Err(self.dfault(addr, false)),
-        }
-    }
-
-    #[inline(always)]
-    pub fn wp(&mut self, addr: u32) -> Result<*mut u8, Stop> {
-        match self.mem.wptr(addr) {
-            Some(p) => Ok(p),
-            None => Err(self.dfault(addr, true)),
-        }
-    }
-
-    /// LDR semantics: the aligned word, rotated right by 8 * (addr & 3).
-    #[inline(always)]
-    pub fn ld32(&mut self, addr: u32) -> Result<u32, Stop> {
-        let p = self.rp(addr & !3)?;
-        let w = u32::from_le(unsafe { (p as *const u32).read_unaligned() });
-        Ok(w.rotate_right((addr & 3) * 8))
-    }
-
-    /// Aligned-down halfword.
-    #[inline(always)]
-    pub fn ld16(&mut self, addr: u32) -> Result<u32, Stop> {
-        let p = self.rp(addr & !1)?;
-        Ok(u16::from_le(unsafe { (p as *const u16).read_unaligned() }) as u32)
-    }
-
-    #[inline(always)]
-    pub fn ld8(&mut self, addr: u32) -> Result<u32, Stop> {
-        let p = self.rp(addr)?;
-        Ok(unsafe { p.read() } as u32)
-    }
-
-    /// STR semantics: aligns down.
-    #[inline(always)]
-    pub fn st32(&mut self, addr: u32, v: u32) -> Res {
-        let p = self.wp(addr & !3)?;
-        unsafe { (p as *mut u32).write_unaligned(v.to_le()) };
-        Ok(())
-    }
-
-    #[inline(always)]
-    pub fn st16(&mut self, addr: u32, v: u32) -> Res {
-        let p = self.wp(addr & !1)?;
-        unsafe { (p as *mut u16).write_unaligned((v as u16).to_le()) };
-        Ok(())
-    }
-
-    #[inline(always)]
-    pub fn st8(&mut self, addr: u32, v: u32) -> Res {
-        let p = self.wp(addr)?;
-        unsafe { p.write(v as u8) };
-        Ok(())
-    }
-
-    // ───────────── block transfers (LDM/STM/PUSH/POP) ─────────────
-
-    /// Validates every word of [start, start + 4*count) (start word aligned) before anything is transferred, so a
-    /// faulting block transfer changes nothing. Returns host page bases for the first and the last page.
-    fn block_pages(&mut self, start: u32, count: u32, write: bool) -> Result<(*mut u8, *mut u8), Stop> {
-        let last = start.wrapping_add(count.wrapping_sub(1).wrapping_mul(4));
-        let p0 = if write { self.wp(start)? } else { self.rp(start)? };
-        let b0 = unsafe { p0.sub((start & PAGE_MASK) as usize) };
-        if (last ^ start) & !PAGE_MASK == 0 {
-            return Ok((b0, b0));
-        }
-        let first2 = last & !PAGE_MASK;
-        let p1 = if write { self.wp(first2)? } else { self.rp(first2)? };
-        Ok((b0, p1))
-    }
-
-    #[inline(always)]
-    fn block_ptr(b0: *mut u8, b1: *mut u8, start: u32, a: u32) -> *mut u32 {
-        let base = if (a ^ start) & !PAGE_MASK == 0 { b0 } else { b1 };
-        unsafe { base.add((a & PAGE_MASK) as usize) as *mut u32 }
-    }
-
-    /// Loads the registers in `list` from ascending addresses at `start`. With writeback, Rn gets new_base unless it is
-    /// also loaded (the loaded value wins). A loaded PC interworks on bit 0.
-    pub fn block_load(&mut self, rn: usize, list: u32, start: u32, new_base: u32, wb: bool) -> Res {
-        let start = start & !3;
-        let (b0, b1) = self.block_pages(start, list.count_ones(), false)?;
-        if wb {
-            self.r[rn] = new_base;
-        }
-        let mut a = start;
-        let mut l = list;
-        while l != 0 {
-            let i = l.trailing_zeros() as usize;
-            l &= l - 1;
-            let v = u32::from_le(unsafe { Self::block_ptr(b0, b1, start, a).read_unaligned() });
-            if i == 15 {
-                self.write_pc_interwork(v);
-            } else {
-                self.r[i] = v;
-            }
-            a = a.wrapping_add(4);
-        }
-        Ok(())
-    }
-
-    /// Stores the registers in `list` to ascending addresses at `start`. If Rn is in the list with writeback and is
-    /// not the lowest register, the written-back value is stored (ARM7/9 behaviour). PC stores `pc_val`.
-    pub fn block_store(&mut self, rn: usize, list: u32, start: u32, new_base: u32, wb: bool, pc_val: u32) -> Res {
-        let start = start & !3;
-        let (b0, b1) = self.block_pages(start, list.count_ones(), true)?;
-        let lowest = list.trailing_zeros() as usize;
-        let mut a = start;
-        let mut l = list;
-        while l != 0 {
-            let i = l.trailing_zeros() as usize;
-            l &= l - 1;
-            let v = if i == 15 {
-                pc_val
-            } else if wb && i == rn && i != lowest {
-                new_base
-            } else {
-                self.r[i]
-            };
-            unsafe { Self::block_ptr(b0, b1, start, a).write_unaligned(v.to_le()) };
-            a = a.wrapping_add(4);
-        }
-        if wb {
-            self.r[rn] = new_base;
-        }
-        Ok(())
     }
 }
 

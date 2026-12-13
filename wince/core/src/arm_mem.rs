@@ -32,7 +32,7 @@ impl Core {
                 self.r[rn as usize] = off_addr;
             }
             if rd == 15 {
-                self.write_pc_interwork(v);
+                self.bx(v);
             } else {
                 self.r[rd] = v;
             }
@@ -75,7 +75,7 @@ impl Core {
                 self.r[rn as usize] = off_addr;
             }
             if rd == 15 {
-                self.write_pc_interwork(v);
+                self.bx(v);
             } else {
                 self.r[rd] = v;
             }
@@ -119,22 +119,14 @@ impl Core {
         }
     }
 
-    /// SWP/SWPB. The address must be writable before anything happens; a word swap of an unaligned address returns
-    /// the rotated word like LDR and stores to the aligned address.
-    pub fn arm_swp(&mut self, insn: u32) -> Res {
+    /// SWP/SWPB.
+    pub(crate) fn arm_swp(&mut self, insn: u32) -> Res {
         let addr = self.r[((insn >> 16) & 0xf) as usize];
         let rd = ((insn >> 12) & 0xf) as usize;
         let src = self.r[(insn & 0xf) as usize];
-        if insn & BIT_B != 0 {
-            let p = self.wp(addr)?;
-            let old = unsafe { p.read() } as u32;
-            unsafe { p.write(src as u8) };
+        let old = self.swap(addr, src, insn & BIT_B != 0)?;
+        if rd != 15 {
             self.r[rd] = old;
-        } else {
-            let p = self.wp(addr & !3)? as *mut u32;
-            let old = u32::from_le(unsafe { p.read_unaligned() });
-            unsafe { p.write_unaligned(src.to_le()) };
-            self.r[rd] = old.rotate_right((addr & 3) * 8);
         }
         Ok(())
     }

@@ -1,44 +1,53 @@
-//! Host memory arena, frame allocator, page table access and the software TLBs.
+//! Guest address translation: the two-level software page table, the data TLBs and the code-page cache.
 //!
-//! "Host offsets" are byte offsets into WASM linear memory. On wasm32 they are real addresses. On native targets
-//! (cargo test) a fixed-size Vec plays the role of linear memory and host offsets index into it, so the same code runs
-//! on both.
+//! The TLBs cache host page pointers. Every PTE change through `set_pte` drops the cached translations of that
+//! page, so a translation is re-checked (and PTE_ACCESSED / PTE_DIRTY set again) after the HLE changes a PTE.
 
 use crate::abi::*;
+use crate::arena::Arena;
 
-/// Number of entries in each direct-mapped data TLB (power of two).
-pub const TLB_ENTRIES: usize = 256;
+/// Entries of each direct-mapped data TLB (power of two).
+const TLB_ENTRIES: usize = 256;
 const TLB_MASK: u32 = TLB_ENTRIES as u32 - 1;
+/// Entries of the code TLB behind the single current-code-page cache.
+const CTLB_ENTRIES: usize = 64;
+const CTLB_MASK: u32 = CTLB_ENTRIES as u32 - 1;
 /// A tag no page-aligned address can equal.
 pub const INVALID_TAG: u32 = 1;
-const PT_BYTES: u64 = (PAGE_COUNT as u64) * 4;
-/// Memory is grown in steps of at least this many bytes to amortise memory_grow calls.
-const GROW_CHUNK: u64 = 1 << 20;
-#[cfg(target_arch = "wasm32")]
-const WASM_PAGE: u64 = 65536;
-/// Size of the emulated linear memory on native targets.
-#[cfg(not(target_arch = "wasm32"))]
-pub const HOST_ARENA_BYTES: usize = 64 << 20;
+const L1_SHIFT: u32 = 22;
+const L2_ENTRIES: usize = 1 << (L1_SHIFT - PAGE_SHIFT);
+const L1_ENTRIES: usize = 1 << (32 - L1_SHIFT);
 
-pub struct Mem {
-    base: *mut u8,
-    #[cfg(not(target_arch = "wasm32"))]
-    _arena: Vec<u8>,
-    /// Bump allocator: [brk, limit) is owned by us and untouched.
-    brk: u64,
-    limit: u64,
-    free_head: u32,
-    in_use: u32,
-    pub state_off: u32,
-    pub pt_off: u32,
-    pt: *mut u32,
-    state: *mut u32,
-    rtag: [u32; TLB_ENTRIES],
-    rhost: [*mut u8; TLB_ENTRIES],
-    wtag: [u32; TLB_ENTRIES],
-    whost: [*mut u8; TLB_ENTRIES],
-    pub code_tag: u32,
-    pub code_host: *const u8,
+/// Two-level page table: 1024 tables of 1024 PTEs, allocated on first non-zero write.
+pub struct PageTable {
+    l1: Vec<Option<Box<[u32; L2_ENTRIES]>>>,
+}
+
+impl PageTable {
+    fn new() -> PageTable {
+        PageTable { l1: (0..L1_ENTRIES).map(|_| None).collect() }
+    }
+
+    #[inline(always)]
+    pub fn get(&self, addr: u32) -> u32 {
+        match &self.l1[(addr >> L1_SHIFT) as usize] {
+            Some(t) => t[((addr >> PAGE_SHIFT) as usize) & (L2_ENTRIES - 1)],
+            None => 0,
+        }
+    }
+
+    pub fn set(&mut self, addr: u32, v: u32) {
+        let slot = &mut self.l1[(addr >> L1_SHIFT) as usize];
+        if slot.is_none() {
+            if v == 0 {
+                return;
+            }
+            *slot = Some(Box::new([0; L2_ENTRIES]));
+        }
+        if let Some(t) = slot {
+            t[((addr >> PAGE_SHIFT) as usize) & (L2_ENTRIES - 1)] = v;
+        }
+    }
 }
 
 /// Result of looking up a code page.
@@ -48,189 +57,108 @@ pub enum CodePage {
     Fault,
 }
 
+pub struct Mem {
+    pub arena: Arena,
+    pt: PageTable,
+    rtag: [u32; TLB_ENTRIES],
+    rhost: [*mut u8; TLB_ENTRIES],
+    wtag: [u32; TLB_ENTRIES],
+    whost: [*mut u8; TLB_ENTRIES],
+    ctag: [u32; CTLB_ENTRIES],
+    chost: [*const u8; CTLB_ENTRIES],
+    /// Current code page (virtual page address) and its host page.
+    pub code_tag: u32,
+    pub code_host: *const u8,
+}
+
 impl Mem {
-    /// Creates the arena and allocates the state block and the page table inside it.
     pub fn new() -> Mem {
-        #[cfg(not(target_arch = "wasm32"))]
-        let mut arena = vec![0u8; HOST_ARENA_BYTES];
-        #[cfg(not(target_arch = "wasm32"))]
-        let (base, brk, limit) = (arena.as_mut_ptr(), PAGE_SIZE as u64, HOST_ARENA_BYTES as u64);
-        #[cfg(target_arch = "wasm32")]
-        let (base, brk, limit) = {
-            let end = (core::arch::wasm32::memory_size(0) as u64) * WASM_PAGE;
-            (core::ptr::null_mut::<u8>(), end, end)
-        };
-        let mut m = Mem {
-            base,
-            #[cfg(not(target_arch = "wasm32"))]
-            _arena: arena,
-            brk,
-            limit,
-            free_head: 0,
-            in_use: 0,
-            state_off: 0,
-            pt_off: 0,
-            pt: core::ptr::null_mut(),
-            state: core::ptr::null_mut(),
+        Mem {
+            arena: Arena::new(),
+            pt: PageTable::new(),
             rtag: [INVALID_TAG; TLB_ENTRIES],
             rhost: [core::ptr::null_mut(); TLB_ENTRIES],
             wtag: [INVALID_TAG; TLB_ENTRIES],
             whost: [core::ptr::null_mut(); TLB_ENTRIES],
+            ctag: [INVALID_TAG; CTLB_ENTRIES],
+            chost: [core::ptr::null(); CTLB_ENTRIES],
             code_tag: INVALID_TAG,
             code_host: core::ptr::null(),
-        };
-        let st = m.bump(PAGE_SIZE as u64);
-        let pt = m.bump(PT_BYTES);
-        assert!(st != 0 && pt != 0, "wince-core: out of memory during init");
-        m.state_off = st;
-        m.pt_off = pt;
-        m.state = m.host(st) as *mut u32;
-        m.pt = m.host(pt) as *mut u32;
-        m
-    }
-
-    /// Host pointer for a host offset.
-    #[inline(always)]
-    pub fn host(&self, off: u32) -> *mut u8 {
-        #[cfg(target_arch = "wasm32")]
-        {
-            let _ = self.base;
-            core::ptr::with_exposed_provenance_mut(off as usize)
         }
-        #[cfg(not(target_arch = "wasm32"))]
-        unsafe {
-            self.base.add(off as usize)
-        }
-    }
-
-    #[inline(always)]
-    pub fn state_get(&self, i: usize) -> u32 {
-        debug_assert!(i < STATE_WORDS);
-        unsafe { self.state.add(i).read() }
-    }
-
-    #[inline(always)]
-    pub fn state_set(&mut self, i: usize, v: u32) {
-        debug_assert!(i < STATE_WORDS);
-        unsafe { self.state.add(i).write(v) }
     }
 
     #[inline(always)]
     pub fn pte(&self, addr: u32) -> u32 {
-        unsafe { self.pt.add((addr >> PAGE_SHIFT) as usize).read() }
+        self.pt.get(addr)
     }
 
-    #[inline(always)]
     pub fn set_pte(&mut self, addr: u32, v: u32) {
-        unsafe { self.pt.add((addr >> PAGE_SHIFT) as usize).write(v) }
+        self.pt.set(addr, v);
+        self.invalidate_page(addr);
     }
 
-    // ───────────── frame allocator ─────────────
-
-    /// Takes `bytes` (multiple of 4 KiB) from the bump region, growing memory if needed. Returns 0 on OOM.
-    fn bump(&mut self, bytes: u64) -> u32 {
-        if self.brk + bytes > self.limit && !self.grow(bytes) {
-            return 0;
+    /// Drops every cached translation of the page containing addr.
+    pub fn invalidate_page(&mut self, addr: u32) {
+        let vp = addr & !PAGE_MASK;
+        let i = ((addr >> PAGE_SHIFT) & TLB_MASK) as usize;
+        if self.rtag[i] == vp {
+            self.rtag[i] = INVALID_TAG;
         }
-        let off = self.brk;
-        self.brk += bytes;
-        off as u32
+        if self.wtag[i] == vp {
+            self.wtag[i] = INVALID_TAG;
+        }
+        let c = ((addr >> PAGE_SHIFT) & CTLB_MASK) as usize;
+        if self.ctag[c] == vp {
+            self.ctag[c] = INVALID_TAG;
+        }
+        if self.code_tag == vp {
+            self.code_tag = INVALID_TAG;
+        }
     }
 
-    #[cfg(target_arch = "wasm32")]
-    fn grow(&mut self, bytes: u64) -> bool {
-        let want = bytes.max(GROW_CHUNK);
-        let pages = want.div_ceil(WASM_PAGE);
-        let old = core::arch::wasm32::memory_grow(0, pages as usize);
-        if old == usize::MAX {
-            // Retry with the exact amount in case the chunk was too large.
-            let pages = bytes.div_ceil(WASM_PAGE);
-            let old = core::arch::wasm32::memory_grow(0, pages as usize);
-            if old == usize::MAX {
-                return false;
-            }
-            return self.grown(old as u64 * WASM_PAGE, (old as u64 + pages) * WASM_PAGE);
-        }
-        self.grown(old as u64 * WASM_PAGE, (old as u64 + pages) * WASM_PAGE)
-    }
-
-    #[cfg(target_arch = "wasm32")]
-    fn grown(&mut self, old_end: u64, new_end: u64) -> bool {
-        if old_end != self.limit {
-            // Somebody else (the Rust allocator) grew memory in between: start afresh at the new region.
-            self.brk = old_end;
-        }
-        self.limit = new_end.min(1u64 << 32);
-        true
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    fn grow(&mut self, _bytes: u64) -> bool {
-        let _ = GROW_CHUNK;
-        false
-    }
-
-    pub fn alloc_frame(&mut self) -> u32 {
-        if self.free_head != 0 {
-            let f = self.free_head;
-            let p = self.host(f);
-            unsafe {
-                self.free_head = (p as *const u32).read();
-                core::ptr::write_bytes(p, 0, PAGE_SIZE as usize);
-            }
-            self.in_use += 1;
-            return f;
-        }
-        let f = self.bump(PAGE_SIZE as u64);
-        if f != 0 {
-            self.in_use += 1;
-        }
-        f
-    }
-
-    pub fn alloc_frames(&mut self, count: u32) -> u32 {
-        if count == 0 {
-            return 0;
-        }
-        if count == 1 {
-            return self.alloc_frame();
-        }
-        let f = self.bump(count as u64 * PAGE_SIZE as u64);
-        if f != 0 {
-            self.in_use += count;
-        }
-        f
-    }
-
-    pub fn free_frame(&mut self, off: u32) {
-        if off == 0 || off & PAGE_MASK != 0 || off == self.state_off {
+    /// Drops the cached translations of every page that overlaps [addr, addr + len).
+    pub fn invalidate(&mut self, addr: u32, len: u32) {
+        if len == 0 {
             return;
         }
-        let p = self.host(off);
-        unsafe { (p as *mut u32).write(self.free_head) };
-        self.free_head = off;
-        self.in_use = self.in_use.saturating_sub(1);
+        let first = addr >> PAGE_SHIFT;
+        let pages = ((addr as u64 + len as u64 - 1) >> PAGE_SHIFT) - first as u64 + 1;
+        if pages >= TLB_ENTRIES as u64 {
+            self.flush();
+            return;
+        }
+        for k in 0..pages as u32 {
+            self.invalidate_page(first.wrapping_add(k) << PAGE_SHIFT);
+        }
     }
 
-    pub fn frames_in_use(&self) -> u32 {
-        self.in_use
-    }
-
-    // ───────────── translation ─────────────
-
-    /// Forgets every cached translation (TLBs and the code page).
+    /// Forgets every cached translation.
     pub fn flush(&mut self) {
         self.rtag = [INVALID_TAG; TLB_ENTRIES];
         self.wtag = [INVALID_TAG; TLB_ENTRIES];
+        self.ctag = [INVALID_TAG; CTLB_ENTRIES];
         self.code_tag = INVALID_TAG;
+    }
+
+    /// Host page for a PTE that has PTE_PRESENT, or None if its frame offset is not backed by the arena.
+    #[inline(always)]
+    fn frame_host(&self, pte: u32) -> Option<*mut u8> {
+        self.arena.host(pte & PTE_FRAME_MASK)
+    }
+
+    /// True if a read (or write) of addr would translate. Changes nothing.
+    pub fn probe(&self, addr: u32, write: bool) -> bool {
+        let need = if write { PTE_PRESENT | PTE_WRITE } else { PTE_PRESENT };
+        let pte = self.pt.get(addr);
+        pte & need == need && self.frame_host(pte).is_some()
     }
 
     /// Host pointer for a guest read of addr, or None if the page is not present.
     #[inline(always)]
     pub fn rptr(&mut self, addr: u32) -> Option<*mut u8> {
-        let vp = addr & !PAGE_MASK;
         let i = ((addr >> PAGE_SHIFT) & TLB_MASK) as usize;
-        if self.rtag[i] == vp {
+        if self.rtag[i] == addr & !PAGE_MASK {
+            // SAFETY: rhost[i] is the host base of a whole valid page.
             return Some(unsafe { self.rhost[i].add((addr & PAGE_MASK) as usize) });
         }
         self.rfill(addr)
@@ -239,26 +167,27 @@ impl Mem {
     #[cold]
     #[inline(never)]
     fn rfill(&mut self, addr: u32) -> Option<*mut u8> {
-        let pte = self.pte(addr);
+        let pte = self.pt.get(addr);
         if pte & PTE_PRESENT == 0 {
             return None;
         }
+        let host = self.frame_host(pte)?;
         if pte & PTE_ACCESSED == 0 {
-            self.set_pte(addr, pte | PTE_ACCESSED);
+            self.pt.set(addr, pte | PTE_ACCESSED);
         }
-        let host = self.host(pte & PTE_FRAME_MASK);
         let i = ((addr >> PAGE_SHIFT) & TLB_MASK) as usize;
         self.rtag[i] = addr & !PAGE_MASK;
         self.rhost[i] = host;
+        // SAFETY: host is the base of a valid page.
         Some(unsafe { host.add((addr & PAGE_MASK) as usize) })
     }
 
     /// Host pointer for a guest write of addr, or None if the page is not present or not writable.
     #[inline(always)]
     pub fn wptr(&mut self, addr: u32) -> Option<*mut u8> {
-        let vp = addr & !PAGE_MASK;
         let i = ((addr >> PAGE_SHIFT) & TLB_MASK) as usize;
-        if self.wtag[i] == vp {
+        if self.wtag[i] == addr & !PAGE_MASK {
+            // SAFETY: whost[i] is the host base of a whole valid page.
             return Some(unsafe { self.whost[i].add((addr & PAGE_MASK) as usize) });
         }
         self.wfill(addr)
@@ -267,44 +196,54 @@ impl Mem {
     #[cold]
     #[inline(never)]
     fn wfill(&mut self, addr: u32) -> Option<*mut u8> {
-        let pte = self.pte(addr);
+        let pte = self.pt.get(addr);
         if pte & (PTE_PRESENT | PTE_WRITE) != (PTE_PRESENT | PTE_WRITE) {
             return None;
         }
+        let host = self.frame_host(pte)?;
         if pte & (PTE_ACCESSED | PTE_DIRTY) != (PTE_ACCESSED | PTE_DIRTY) {
-            self.set_pte(addr, pte | PTE_ACCESSED | PTE_DIRTY);
+            self.pt.set(addr, pte | PTE_ACCESSED | PTE_DIRTY);
         }
-        let host = self.host(pte & PTE_FRAME_MASK);
         let i = ((addr >> PAGE_SHIFT) & TLB_MASK) as usize;
         self.wtag[i] = addr & !PAGE_MASK;
         self.whost[i] = host;
+        // A write translation implies a read translation of the same page.
+        self.rtag[i] = addr & !PAGE_MASK;
+        self.rhost[i] = host;
+        // SAFETY: host is the base of a valid page.
         Some(unsafe { host.add((addr & PAGE_MASK) as usize) })
     }
 
-    /// Loads the code page containing pc into the fetch cache.
+    /// Makes the page containing pc the current code page. Trap pages are never cached, so every fetch from one
+    /// comes back here.
     #[cold]
     #[inline(never)]
     pub fn code_fill(&mut self, pc: u32) -> CodePage {
-        let pte = self.pte(pc);
-        if pte & PTE_PRESENT == 0 {
-            return CodePage::Fault;
+        let vp = pc & !PAGE_MASK;
+        let c = ((pc >> PAGE_SHIFT) & CTLB_MASK) as usize;
+        if self.ctag[c] == vp {
+            self.code_tag = vp;
+            self.code_host = self.chost[c];
+            return CodePage::Ok;
         }
+        let pte = self.pt.get(pc);
         if pte & PTE_TRAP != 0 {
             return CodePage::Trap;
         }
-        if pte & PTE_ACCESSED == 0 {
-            self.set_pte(pc, pte | PTE_ACCESSED);
+        if pte & PTE_PRESENT == 0 {
+            return CodePage::Fault;
         }
-        self.code_tag = pc & !PAGE_MASK;
-        self.code_host = self.host(pte & PTE_FRAME_MASK);
+        let Some(host) = self.frame_host(pte) else {
+            return CodePage::Fault;
+        };
+        if pte & PTE_ACCESSED == 0 {
+            self.pt.set(pc, pte | PTE_ACCESSED);
+        }
+        self.ctag[c] = vp;
+        self.chost[c] = host;
+        self.code_tag = vp;
+        self.code_host = host;
         CodePage::Ok
-    }
-
-    // ───────────── raw helpers for tests and host code ─────────────
-
-    /// Bytes of a frame, for tests and host-side setup.
-    pub fn frame_slice(&mut self, off: u32) -> &mut [u8] {
-        unsafe { core::slice::from_raw_parts_mut(self.host(off), PAGE_SIZE as usize) }
     }
 }
 

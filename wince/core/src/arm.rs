@@ -355,16 +355,4 @@ impl Core {
             self.v = v & CPSR_V != 0;
         }
     }
-
-    /// BX/BLX target: bit 0 selects Thumb.
-    #[inline(always)]
-    pub fn bx(&mut self, v: u32) {
-        if v & 1 != 0 {
-            self.t = true;
-            self.r[15] = v & !1;
-        } else {
-            self.t = false;
-            self.r[15] = v & !3;
-        }
-    }
 }
