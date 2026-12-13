@@ -44,6 +44,9 @@ pub struct KernelState {
     /// Set by `mem` accessors when an HLE implementation touched unmapped guest memory.
     /// The trap handler turns it into an access-violation crash after the API returns.
     pub pending_fault: Option<u32>,
+    /// (thread, API name) of the API the trap handler is running right now, cleared when guest code is entered
+    /// again (call_guest). `tail_call` is only valid for that call.
+    pub(crate) trap_call: Option<(ThreadId, &'static str)>,
     handles: handles::HandleTable,
     threads: threads::Threads,
     sched: sched::Sched,
@@ -108,6 +111,24 @@ pub fn next_wake_ms(emu: &mut Emu) -> f64 {
 /// thread and returns R0. Nests. Used for WndProcs, DllMain, qsort comparators, EnumFontFamilies callbacks, ...
 pub fn call_guest(emu: &mut Emu, addr: u32, args: &[u32]) -> u32 {
     sched::call_guest(emu, addr, args)
+}
+
+/// Ends the current API call by jumping to guest code at `addr` (Thumb if bit 0) with `args` in R0..R3, leaving LR
+/// untouched: the guest function returns straight to the API's caller with its own R0 as the API result. Only valid
+/// in the API the trap handler invoked for the guest (`is_direct_trap`), with at most 4 word arguments.
+/// Unlike call_guest this leaves no Rust frame behind, so the callee may block, run modal loops or never return.
+/// True if `c` is the call the trap handler made for guest code on its own thread (not a call the HLE made
+/// internally, and no guest code has run since it started), so `tail_call` may end it.
+pub fn is_direct_trap(emu: &Emu, c: &crate::api::ApiCall) -> bool {
+    emu.kernel.trap_call == Some((c.tid, c.name)) && emu.kernel.threads.cur == Some(c.tid)
+}
+
+pub fn tail_call(emu: &mut Emu, addr: u32, args: &[u32; 4]) -> crate::api::ApiResult {
+    for (i, a) in args.iter().enumerate() {
+        cpu::set_reg(emu, i, *a);
+    }
+    cpu::set_pc_interwork(emu, addr);
+    crate::api::ApiResult::NoReturn
 }
 
 /// Creates a thread starting at `entry` with `args` in R0..R3. Returning from `entry` exits the thread with R0.

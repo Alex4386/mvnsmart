@@ -3,7 +3,7 @@
 
 use super::class::{class_of, read_class_ref, ClassRef};
 use super::constants::*;
-use super::wndproc::{call_proc, proc_addr, resolve_proc, send};
+use super::wndproc::{proc_addr, resolve_proc, send};
 use super::{focus, paint, tree, UserState};
 use crate::api::{ApiCall, ApiResult};
 use crate::emu::Emu;
@@ -326,7 +326,7 @@ pub fn api_call_window_proc(emu: &mut Emu, c: &mut ApiCall) -> ApiResult {
     emu.user.cur_tid = c.tid;
     let a: Vec<u32> = (0..5).map(|i| c.arg(emu, i)).collect();
     let p = resolve_proc(emu, a[0]);
-    ApiResult::Ret(call_proc(emu, p, a[1], a[2], a[3], a[4]))
+    super::wndproc::call_proc_for(emu, c, p, a[1], a[2], a[3], a[4])
 }
 
 pub fn api_window_from_point(emu: &mut Emu, c: &mut ApiCall) -> ApiResult {

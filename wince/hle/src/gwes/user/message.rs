@@ -109,7 +109,8 @@ pub fn api_send_message(emu: &mut Emu, c: &mut ApiCall) -> ApiResult {
         return ApiResult::Ret(0);
     };
     if target == tid {
-        return ApiResult::Ret(wndproc::send(emu, h, m, w, l));
+        let Some(p) = tree::win(&emu.user, h).map(|w| w.proc_) else { return ApiResult::Ret(0) };
+        return wndproc::call_proc_for(emu, c, p, h, m, w, l);
     }
     let id = emu.user.next_send_id;
     emu.user.next_send_id = id.wrapping_add(1).max(1);
@@ -172,7 +173,14 @@ pub fn api_dispatch_message(emu: &mut Emu, c: &mut ApiCall) -> ApiResult {
     emu.user.cur_tid = c.tid;
     let p = c.arg(emu, 0);
     let m = read_msg(emu, p);
-    ApiResult::Ret(dispatch(emu, &m))
+    if m.msg == WM_TIMER && m.lparam != 0 {
+        let t = timer::now_tick(emu);
+        return wndproc::call_proc_for(emu, c, Proc::Guest(m.lparam), m.hwnd, WM_TIMER, m.wparam, t);
+    }
+    match tree::win(&emu.user, m.hwnd).map(|w| w.proc_) {
+        Some(p) if m.hwnd != 0 => wndproc::call_proc_for(emu, c, p, m.hwnd, m.msg, m.wparam, m.lparam),
+        _ => ApiResult::Ret(0),
+    }
 }
 
 /// TranslateMessage: WM_KEYDOWN with a character becomes a WM_CHAR, retrieved next.

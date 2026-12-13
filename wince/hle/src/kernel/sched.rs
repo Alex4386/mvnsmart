@@ -299,6 +299,7 @@ pub fn call_guest(emu: &mut Emu, addr: u32, args: &[u32]) -> u32 {
         super::crash(emu, &format!("guest callback nesting deeper than {MAX_CALLBACK_DEPTH} (calling 0x{addr:08x})"));
         return 0;
     }
+    emu.kernel.trap_call = None;
     threads::switch_to(emu, tid);
     let saved = cpu::regs17(emu);
     // A fault the calling HLE code already caused must survive the nested API calls (each of which resets

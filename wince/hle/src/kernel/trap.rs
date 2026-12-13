@@ -101,7 +101,9 @@ fn dispatch_api(emu: &mut Emu, tid: ThreadId, pc: u32) {
     }
     emu.kernel.pending_fault = None;
     emu.kernel.sched.api_calls += 1;
+    emu.kernel.trap_call = Some((tid, def.name));
     let res = (def.func)(emu, &mut call);
+    emu.kernel.trap_call = None;
     if emu.kernel.sched.exited {
         return;
     }

@@ -108,6 +108,21 @@ pub fn call_proc(emu: &mut Emu, p: Proc, hwnd: u32, msg: u32, wp: u32, lp: u32) 
     }
 }
 
+/// Calls a procedure on behalf of a guest API call (DispatchMessageW, SendMessageW, CallWindowProcW): guest code is
+/// tail-called so it runs with no HLE frame beneath it (it may run modal loops, block or switch threads), everything
+/// else is called synchronously.
+pub fn call_proc_for(emu: &mut Emu, c: &ApiCall, p: Proc, hwnd: u32, msg: u32, wp: u32, lp: u32) -> ApiResult {
+    if let Proc::Guest(addr) = p
+        && addr != 0
+        && !emu.user.headless
+        && kernel::is_direct_trap(emu, c)
+        && loader::api_for_thunk(emu, addr).is_none()
+    {
+        return kernel::tail_call(emu, addr, &[hwnd, msg, wp, lp]);
+    }
+    ApiResult::Ret(call_proc(emu, p, hwnd, msg, wp, lp))
+}
+
 /// Synchronous SendMessage to the window's current procedure. 0 for invalid windows.
 pub fn send(emu: &mut Emu, hwnd: u32, msg: u32, wp: u32, lp: u32) -> u32 {
     let Some(p) = tree::win(&emu.user, hwnd).map(|w| w.proc_) else { return 0 };
