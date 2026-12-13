@@ -63,7 +63,7 @@ pub fn init(emu: &mut Emu) {
     modules::ensure_hle(emu, "coredll.dll", true);
 }
 
-/// Registers the loader's coredll APIs (docs/api-ownership.md, "kernel/loader").
+/// Registers the loader's coredll APIs (docs/api-owners.md, "kernel/loader").
 pub fn register(t: &mut ApiTable) {
     apis::register(t);
 }

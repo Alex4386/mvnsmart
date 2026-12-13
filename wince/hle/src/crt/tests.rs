@@ -1,4 +1,4 @@
-//! Cross-cutting tests: API coverage against docs/api-ownership.md and the printf conformance table.
+//! Cross-cutting tests: API coverage against docs/api-owners.md and the printf conformance table.
 
 use super::printf::{format, FmtArgs, FmtOpts};
 use crate::api::ordinals::ORDINAL_TABLES;
@@ -9,7 +9,7 @@ use std::collections::HashMap;
 fn every_owned_api_is_registered_and_every_registration_is_a_coredll_export() {
     let mut t = ApiTable::default();
     super::register(&mut t);
-    let doc = include_str!("../../../docs/api-ownership.md");
+    let doc = include_str!("../../../docs/api-owners.md");
     let section = doc.split("## crt").nth(1).unwrap().split("\n## ").next().unwrap();
     let mut owned = Vec::new();
     for line in section.lines().filter(|l| l.starts_with("- `coredll.dll!")) {

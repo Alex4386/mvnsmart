@@ -102,7 +102,7 @@ pub fn init(emu: &mut Emu) {
     emu.user.keys = vec![0; 256];
 }
 
-/// Registers USER APIs (docs/api-ownership.md, "gwes/user"), including the "gwes.internal" window procedures of the
+/// Registers USER APIs (docs/api-owners.md, "gwes/user"), including the "gwes.internal" window procedures of the
 /// built-in classes (BUTTON, STATIC, EDIT, LISTBOX, COMBOBOX, SCROLLBAR, #32770, menus) so they have thunk addresses.
 pub fn register(t: &mut ApiTable) {
     register::register(t);

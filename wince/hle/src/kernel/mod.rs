@@ -86,7 +86,7 @@ pub fn init(emu: &mut Emu) {
     // The process heap is reserved lazily, after the loader has placed the exe.
 }
 
-/// Registers the kernel's coredll APIs (docs/api-ownership.md, "kernel/sys").
+/// Registers the kernel's coredll APIs (docs/api-owners.md, "kernel/sys").
 pub fn register(t: &mut ApiTable) {
     heap_api::register(t);
     vm_api::register(t);

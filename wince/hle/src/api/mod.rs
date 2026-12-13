@@ -116,7 +116,7 @@ pub struct ApiTable {
 }
 
 impl ApiTable {
-    /// Registers an export. Panics on duplicates: every API has exactly one owner (docs/api-ownership.md).
+    /// Registers an export. Panics on duplicates: every API has exactly one owner (docs/api-owners.md).
     pub fn def(&mut self, dll: &'static str, name: &'static str, func: ApiFn) {
         let prev = self.map.insert((dll, name), ApiDef { dll, name, func });
         assert!(prev.is_none(), "duplicate HLE definition {dll}!{name}");

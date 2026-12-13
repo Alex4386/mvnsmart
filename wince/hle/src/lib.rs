@@ -1,5 +1,5 @@
 //! wince-hle: Windows CE 5.0 userland (HLE) on top of the wince-core ARM interpreter.
-//! See wince/ARCHITECTURE.md. Module ownership: wince/docs/api-ownership.md.
+//! See wince/ARCHITECTURE.md. Module ownership: wince/docs/api-owners.md.
 
 pub mod api;
 pub mod config_json;

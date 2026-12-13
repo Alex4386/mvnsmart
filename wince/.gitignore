@@ -2,3 +2,9 @@ dist/
 target/
 public/wince.wasm
 out/
+# Derived from proprietary app binaries: local only, never commit.
+tools/*-imports.txt
+docs/api-ownership.md
+# Device profiles carry device-specific registry values (model/device ids): local only.
+wince-profile.json
+*.profile.json

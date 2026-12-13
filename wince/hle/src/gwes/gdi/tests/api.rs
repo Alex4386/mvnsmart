@@ -3,10 +3,10 @@ use crate::api::ApiTable;
 use crate::gwes::gdi::api_dc::device_caps;
 use crate::gwes::gdi::constants::*;
 
-/// Every API in the "gwes/gdi" section of docs/api-ownership.md is registered by gdi::register, and nothing else.
+/// Every API in the "gwes/gdi" section of docs/api-owners.md is registered by gdi::register, and nothing else.
 #[test]
 fn registers_every_owned_api() {
-    let doc = include_str!("../../../../../docs/api-ownership.md");
+    let doc = include_str!("../../../../../docs/api-owners.md");
     let section = doc.split("## gwes/gdi").nth(1).expect("section").split("\n## ").next().unwrap();
     let owned: Vec<(String, String)> = section
         .lines()

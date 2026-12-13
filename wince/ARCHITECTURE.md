@@ -7,7 +7,8 @@ Run unmodified Windows CE 5.0 ARM applications in a browser tab, and natively th
 The minimum target is `examples/app`, a Korean navigation app for the target device. That
 device has an ARM920T (ARMv4T) CPU, a 320x240 (QVGA) screen and a GPS on a COM port.
 
-What the target needs (see `docs/api-ownership.md` and `tools/app-imports.txt`):
+What the target needs (`tools/classify-apis.mjs` builds `docs/api-ownership.md` from an import list of the app; both
+are derived from its binaries and are git-ignored):
 - Every PE image is machine type THUMB (0x1C2), and the code mixes ARM and Thumb.
 - `App.exe` has no relocations and must load at 0x00010000. Every DLL is relocatable and prefers base 0x00100000.
 - MFC (`mfcce400.dll`, `olece400.dll`) and `Runtime.dll` run as guest code. We implement `coredll.dll` (449
