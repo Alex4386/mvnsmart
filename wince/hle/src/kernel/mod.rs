@@ -2,11 +2,41 @@
 //! Owner: kernel agent. The pub signatures in this file are the contract other modules call: keep them.
 //! Add submodules freely (sched.rs, threads.rs, heap.rs, vm.rs, mapping.rs, sync.rs, time.rs, handles.rs, ...).
 
-use crate::api::ApiTable;
+pub mod constants;
+pub(crate) mod cpu;
+mod crash;
+mod handles;
+pub mod heap;
+mod heap_api;
+pub mod mapping;
+mod mapping_api;
+mod misc_api;
+mod sched;
+mod sync;
+mod sync_api;
+mod thread_api;
+mod threads;
+pub mod time;
+mod trap;
+mod vm;
+mod vm_api;
+
+#[cfg(test)]
+mod tests;
+
+use crate::api::{ApiDef, ApiTable};
 use crate::emu::{Emu, StepResult};
 use std::any::Any;
+use wince_core::abi::{PTE_PRESENT, PTE_TRAP};
 
 pub type ThreadId = u32;
+
+/// Overridable lookups (tests run the kernel without a loader).
+#[derive(Default)]
+struct Hooks {
+    resolve: Option<fn(&Emu, u32) -> Option<ApiDef>>,
+    describe: Option<fn(&Emu, u32) -> String>,
+}
 
 /// All kernel state. Fields are private to the kernel module except where noted.
 #[derive(Default)]
@@ -14,6 +44,15 @@ pub struct KernelState {
     /// Set by `mem` accessors when an HLE implementation touched unmapped guest memory.
     /// The trap handler turns it into an access-violation crash after the API returns.
     pub pending_fault: Option<u32>,
+    handles: handles::HandleTable,
+    threads: threads::Threads,
+    sched: sched::Sched,
+    vm: vm::Vm,
+    heaps: heap_api::Heaps,
+    maps: mapping::MapState,
+    sync: sync::SyncState,
+    time: time::TimeState,
+    hooks: Hooks,
 }
 
 /// Anything a HANDLE refers to. Objects from other modules (fs files, find handles, serial ports) implement it too.
@@ -34,158 +73,159 @@ pub trait KernelObject: Any {
 
 /// Maps the KData page and the kernel trap page. Called once by Emu::new.
 pub fn init(emu: &mut Emu) {
-    let _ = emu;
+    emu.kernel.sched.boot_ms = emu.plat.now_ms();
+    let kdata = cpu::alloc_frame(emu);
+    cpu::set_pte(emu, constants::KDATA_PAGE, kdata | PTE_PRESENT);
+    emu.kernel.threads.kdata_frame = kdata;
+    threads::update_kdata(emu);
+    let trap = cpu::alloc_frame(emu);
+    cpu::set_pte(emu, constants::KTRAP_PAGE, trap | PTE_PRESENT | PTE_TRAP);
+    // The process heap is reserved lazily, after the loader has placed the exe.
 }
 
 /// Registers the kernel's coredll APIs (docs/api-ownership.md, "kernel/sys").
 pub fn register(t: &mut ApiTable) {
-    let _ = t;
+    heap_api::register(t);
+    vm_api::register(t);
+    mapping_api::register(t);
+    sync_api::register(t);
+    thread_api::register(t);
+    time::register(t);
+    misc_api::register(t);
 }
 
 /// Runs guest threads for about `budget_ms` of wall time.
 pub fn run_slice(emu: &mut Emu, budget_ms: f64) -> StepResult {
-    let _ = (emu, budget_ms);
-    todo!("kernel::run_slice")
+    sched::run_slice(emu, budget_ms)
 }
 
 /// Earliest Platform::now_ms() time at which a blocked thread's timeout expires; f64::INFINITY if none.
 pub fn next_wake_ms(emu: &mut Emu) -> f64 {
-    let _ = emu;
-    todo!("kernel::next_wake_ms")
+    sched::next_wake_ms(emu)
 }
 
 /// Synchronously runs guest code at `addr` (Thumb if bit 0) with `args` (R0..R3, then the stack) on the current
 /// thread and returns R0. Nests. Used for WndProcs, DllMain, qsort comparators, EnumFontFamilies callbacks, ...
 pub fn call_guest(emu: &mut Emu, addr: u32, args: &[u32]) -> u32 {
-    let _ = (emu, addr, args);
-    todo!("kernel::call_guest")
+    sched::call_guest(emu, addr, args)
 }
 
 /// Creates a thread starting at `entry` with `args` in R0..R3. Returning from `entry` exits the thread with R0.
 /// If no thread has run yet, the first created thread becomes the current thread even while suspended, so the
 /// loader can call_guest DllMain on it before resuming it.
 pub fn create_thread(emu: &mut Emu, entry: u32, args: &[u32], stack_size: u32, suspended: bool) -> ThreadId {
-    let _ = (emu, entry, args, stack_size, suspended);
-    todo!("kernel::create_thread")
+    threads::create(emu, entry, args, stack_size, suspended)
 }
 
 /// ResumeThread semantics (decrements the suspend count).
 pub fn resume_thread(emu: &mut Emu, tid: ThreadId) {
-    let _ = (emu, tid);
-    todo!("kernel::resume_thread")
+    if let Some(t) = emu.kernel.threads.map.get_mut(&tid) {
+        t.suspend = t.suspend.saturating_sub(1);
+    }
 }
 
 pub fn current_thread(emu: &Emu) -> ThreadId {
-    let _ = emu;
-    todo!("kernel::current_thread")
+    emu.kernel.threads.cur.unwrap_or(0)
 }
 
 /// The HANDLE of a thread (for the loader and for GetCurrentThread-style needs).
 pub fn thread_handle(emu: &Emu, tid: ThreadId) -> u32 {
-    let _ = (emu, tid);
-    todo!("kernel::thread_handle")
+    emu.kernel.threads.map.get(&tid).map_or(0, |t| t.handle)
 }
 
 pub fn set_last_error(emu: &mut Emu, tid: ThreadId, code: u32) {
-    let _ = (emu, tid, code);
-    todo!("kernel::set_last_error")
+    if let Some(t) = emu.kernel.threads.map.get_mut(&tid) {
+        t.last_error = code;
+    }
 }
 
 pub fn last_error(emu: &Emu, tid: ThreadId) -> u32 {
-    let _ = (emu, tid);
-    todo!("kernel::last_error")
+    emu.kernel.threads.map.get(&tid).map_or(0, |t| t.last_error)
 }
 
 // ── Handles ──
 
 /// Returns a new handle (never 0 or 0xFFFFFFFF).
 pub fn handle_alloc(emu: &mut Emu, obj: Box<dyn KernelObject>) -> u32 {
-    let _ = (emu, obj);
-    todo!("kernel::handle_alloc")
+    emu.kernel.handles.alloc(obj)
 }
 
 /// Borrows a handle's object as a concrete type.
 pub fn handle_get<T: KernelObject>(emu: &mut Emu, h: u32) -> Option<&mut T> {
-    let _ = (emu, h);
-    todo!("kernel::handle_get")
+    emu.kernel.handles.downcast_mut::<T>(h)
 }
 
 /// The kind() of a handle's object.
 pub fn handle_kind(emu: &Emu, h: u32) -> Option<&'static str> {
-    let _ = (emu, h);
-    todo!("kernel::handle_kind")
+    emu.kernel.handles.get(h).map(|o| o.kind())
 }
 
 /// Closes one reference. Returns false if the handle was invalid.
 pub fn handle_close(emu: &mut Emu, h: u32) -> bool {
-    let _ = (emu, h);
-    todo!("kernel::handle_close")
+    match emu.kernel.handles.release(h) {
+        Err(()) => false,
+        Ok(None) => true,
+        Ok(Some(obj)) => {
+            emu.kernel.maps.for_mapping.remove(&h);
+            obj.on_close(emu);
+            true
+        }
+    }
 }
 
 // ── Memory ──
 
 /// Process heap (LocalAlloc/malloc/new). 8-byte aligned. 0 on failure.
 pub fn heap_alloc(emu: &mut Emu, size: u32, zero: bool) -> u32 {
-    let _ = (emu, size, zero);
-    todo!("kernel::heap_alloc")
+    let h = heap_api::process_heap(emu);
+    heap_api::alloc(emu, h, size, zero)
 }
 pub fn heap_free(emu: &mut Emu, ptr: u32) -> bool {
-    let _ = (emu, ptr);
-    todo!("kernel::heap_free")
+    let h = heap_api::heap_of(emu, ptr).unwrap_or(emu.kernel.heaps.process);
+    heap_api::free(emu, h, ptr)
 }
 pub fn heap_realloc(emu: &mut Emu, ptr: u32, size: u32) -> u32 {
-    let _ = (emu, ptr, size);
-    todo!("kernel::heap_realloc")
+    if ptr == 0 {
+        return heap_alloc(emu, size, false);
+    }
+    if size == 0 {
+        heap_free(emu, ptr);
+        return 0;
+    }
+    let h = heap_api::heap_of(emu, ptr).unwrap_or(emu.kernel.heaps.process);
+    heap_api::realloc(emu, h, ptr, size, true, false)
 }
 pub fn heap_size(emu: &Emu, ptr: u32) -> u32 {
-    let _ = (emu, ptr);
-    todo!("kernel::heap_size")
+    heap_api::heap_of(emu, ptr).and_then(|h| heap_api::size(emu, h, ptr)).unwrap_or(0)
 }
 
 /// Commits whole zeroed pages anywhere in the user region with the given PTE flags (PRESENT is implied).
 /// With `contiguous`, the frames are contiguous in host memory (see `host_slice`). Returns the guest address or 0.
 pub fn alloc_pages(emu: &mut Emu, size: u32, pte_flags: u32, contiguous: bool) -> u32 {
-    let _ = (emu, size, pte_flags, contiguous);
-    todo!("kernel::alloc_pages")
+    vm_api::alloc_pages(emu, size, pte_flags, contiguous)
 }
 pub fn free_pages(emu: &mut Emu, addr: u32) {
-    let _ = (emu, addr);
-    todo!("kernel::free_pages")
+    vm_api::free_pages(emu, addr)
 }
 /// Direct mutable view of guest memory allocated by `alloc_pages(.., contiguous = true)` (e.g. DIB section bits).
 /// None if the range is not one contiguous host block.
 pub fn host_slice(emu: &mut Emu, addr: u32, len: usize) -> Option<&mut [u8]> {
-    let _ = (emu, addr, len);
-    todo!("kernel::host_slice")
+    vm_api::host_slice(emu, addr, len)
 }
 
 // ── Time and process ──
 
 /// ms since emulator boot (GetTickCount).
 pub fn tick_count(emu: &mut Emu) -> u32 {
-    let _ = emu;
-    todo!("kernel::tick_count")
+    sched::tick_count(emu)
 }
 
 /// Ends the process: stops every thread and emits HostEvent::State(Exited).
 pub fn exit_process(emu: &mut Emu, code: u32) {
-    let _ = (emu, code);
-    todo!("kernel::exit_process")
+    crash::exit_process(emu, code)
 }
 
 /// Reports a fatal guest error (HostEvent::Crash with registers and a backtrace) and ends the process.
 pub fn crash(emu: &mut Emu, reason: &str) {
-    let _ = (emu, reason);
-    todo!("kernel::crash")
-}
-
-pub mod mapping {
-    use crate::emu::Emu;
-
-    /// Called by `mem` and by the trap loop for a non-present page. Pages in lazy file-backed views (or anything
-    /// else the kernel can materialise). Returns true if the page is now present.
-    pub fn handle_fault(emu: &mut Emu, addr: u32, write: bool) -> bool {
-        let _ = (emu, addr, write);
-        todo!("kernel::mapping::handle_fault")
-    }
+    crash::crash(emu, reason)
 }
