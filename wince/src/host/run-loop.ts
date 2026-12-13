@@ -36,6 +36,11 @@ export interface LoopTarget {
   nextWake(): number;
   /** Called once when step reports the process has exited. */
   exited(): void;
+  /**
+   * Called once when step throws (a wasm trap: Rust panics abort) or returns a code that is not STEP_* (e.g. -1 for an
+   * invalid handle). The loop is stopped first; without this a bad code would make the loop spin forever.
+   */
+  failed(err: Error, threw: boolean): void;
 }
 
 export class RunLoop {
@@ -80,17 +85,32 @@ export class RunLoop {
     if (!this.active) return;
     const start = this.sched.now();
     let r: number;
-    do {
-      r = this.target.step();
-    } while (r === STEP_BUSY && this.active && this.sched.now() - start < SLICE_MS);
+    try {
+      do {
+        r = this.target.step();
+      } while (r === STEP_BUSY && this.active && this.sched.now() - start < SLICE_MS);
+    } catch (e) {
+      this.fail(e, true);
+      return;
+    }
     if (!this.active) return;
+    if (r !== STEP_BUSY && r !== STEP_IDLE && r !== STEP_EXITED) {
+      this.fail(new Error(`wce_emu_step returned ${r}`), false);
+      return;
+    }
     if (r === STEP_EXITED) {
       this.stop();
       this.target.exited();
       return;
     }
     if (r === STEP_IDLE) {
-      const wake = this.target.nextWake();
+      let wake: number;
+      try {
+        wake = this.target.nextWake();
+      } catch (e) {
+        this.fail(e, true);
+        return;
+      }
       if (Number.isFinite(wake)) {
         const delay = Math.max(0, wake - this.sched.now());
         this.cancelTimer = this.sched.after(delay, () => {
@@ -101,5 +121,10 @@ export class RunLoop {
       return; // otherwise sleep until kick()
     }
     this.kick();
+  }
+
+  private fail(e: unknown, threw: boolean): void {
+    this.stop();
+    this.target.failed(e instanceof Error ? e : new Error(String(e)), threw);
   }
 }

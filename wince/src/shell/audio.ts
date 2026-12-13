@@ -17,9 +17,12 @@ export class AudioPlayer {
   private gain: GainNode | null = null;
   private volume = 1;
   private playing = new Map<number, AudioBufferSourceNode>();
-  /** Ids whose stop arrived while their WAV was still decoding. */
-  private cancelled = new Set<number>();
-  private decoding = new Set<number>();
+  /**
+   * Latest play request per id. Decoding is asynchronous, so a decode that finishes after a newer play or a stop of
+   * the same id (its token is no longer current) is dropped instead of starting a second, overlapping sound.
+   */
+  private current = new Map<number, number>();
+  private nextToken = 1;
 
   constructor(private readonly onError: (text: string) => void) {}
 
@@ -57,25 +60,27 @@ export class AudioPlayer {
     const ctx = this.context();
     if (!ctx || !this.gain) return;
     this.stopOne(id);
-    this.cancelled.delete(id);
-    this.decoding.add(id);
+    const token = this.nextToken++;
+    this.current.set(id, token);
     let buf: AudioBuffer;
     try {
       // decodeAudioData detaches its argument; keep the original intact for the caller.
       buf = await ctx.decodeAudioData(wav.slice(0));
     } catch (e) {
-      this.decoding.delete(id);
+      if (this.current.get(id) === token) this.current.delete(id);
       this.onError(`Cannot decode sound ${id}: ${(e as Error).message ?? e}`);
       return;
     }
-    this.decoding.delete(id);
-    if (this.cancelled.delete(id)) return;
+    if (this.current.get(id) !== token || this.ctx !== ctx) return; // superseded or stopped meanwhile
     const src = ctx.createBufferSource();
     src.buffer = buf;
     src.loop = loop;
     src.connect(this.gain);
     src.onended = () => {
-      if (this.playing.get(id) === src) this.playing.delete(id);
+      if (this.playing.get(id) === src) {
+        this.playing.delete(id);
+        if (this.current.get(id) === token) this.current.delete(id);
+      }
     };
     this.playing.set(id, src);
     if (ctx.state === 'suspended') void ctx.resume().catch(() => undefined);
@@ -93,13 +98,13 @@ export class AudioPlayer {
       }
       src.disconnect();
     }
-    if (this.decoding.has(id)) this.cancelled.add(id);
+    this.current.delete(id); // a decode still in flight for this id will not start
   }
 
   stop(id: number | null): void {
     if (id === null) {
       for (const k of [...this.playing.keys()]) this.stopOne(k);
-      for (const k of this.decoding) this.cancelled.add(k);
+      this.current.clear();
     } else {
       this.stopOne(id);
     }

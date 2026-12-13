@@ -5,9 +5,10 @@
  */
 import type { MountSpec } from '../shared/protocol';
 import { baseName, normPath, parentPath } from './paths';
+import { BlockCache, type BlobReader } from './read-cache';
 
 /** Reads `len` bytes at `pos` of a blob synchronously. */
-export type BlobReader = (blob: Blob, pos: number, len: number) => Uint8Array;
+export type { BlobReader };
 
 export interface BaseNode {
   /** Normalized path with the original case. */
@@ -30,6 +31,7 @@ export function fileReaderSyncReader(): BlobReader {
 
 export class BaseLayer {
   private readonly nodes = new Map<string, BaseNode>();
+  private readonly cache: BlockCache;
   readonly root: BaseNode;
 
   /**
@@ -37,9 +39,10 @@ export class BaseLayer {
    */
   constructor(
     spec: Pick<MountSpec, 'files' | 'dirs'>,
-    private readonly readBlob: BlobReader,
+    readBlob: BlobReader,
     dirTime: number = Date.now(),
   ) {
+    this.cache = new BlockCache(readBlob);
     this.root = { path: '', name: '', isDir: true, file: null, size: 0, mtime: dirTime, children: new Map() };
     this.nodes.set('', this.root);
     for (const d of spec.dirs) this.ensureDir(normPath(d), dirTime);
@@ -86,7 +89,13 @@ export class BaseLayer {
   /** Reads up to `len` bytes of a base file at `pos` into a new array (short at end of file). */
   read(node: BaseNode, pos: number, len: number): Uint8Array {
     if (!node.file || pos >= node.size || len <= 0) return new Uint8Array(0);
+    if (pos < 0) return new Uint8Array(0);
     const n = Math.min(len, node.size - pos);
-    return this.readBlob(node.file, pos, n);
+    return this.cache.read(node.file, node.size, pos, n);
+  }
+
+  /** Drops cached file data (when the mount goes away). */
+  dropCache(): void {
+    this.cache.clear();
   }
 }

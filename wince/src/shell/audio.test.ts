@@ -1,0 +1,90 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { AudioPlayer, volumeToGain } from './audio';
+
+/** A fake AudioContext whose decodes finish when the test says so. */
+function installFakeAudio() {
+  const decodes: Array<() => void> = [];
+  const started: Array<{ loop: boolean; stopped: boolean }> = [];
+  class FakeCtx {
+    state = 'running';
+    currentTime = 0;
+    destination = {};
+    createGain() {
+      return { gain: { value: 1, setValueAtTime() {} }, connect() {} };
+    }
+    decodeAudioData() {
+      return new Promise((resolve) => decodes.push(() => resolve({})));
+    }
+    createBufferSource() {
+      const rec = { loop: false, stopped: false };
+      return {
+        buffer: null,
+        set loop(v: boolean) {
+          rec.loop = v;
+        },
+        connect() {},
+        disconnect() {},
+        start: () => started.push(rec),
+        stop: () => {
+          rec.stopped = true;
+        },
+        onended: null,
+      };
+    }
+    resume() {
+      return Promise.resolve();
+    }
+    close() {
+      return Promise.resolve();
+    }
+  }
+  vi.stubGlobal('AudioContext', FakeCtx);
+  return { decodes, started, playing: () => started.filter((s) => !s.stopped).length };
+}
+
+const flush = () => new Promise((r) => setTimeout(r, 0));
+const wav = () => new ArrayBuffer(8);
+
+afterEach(() => vi.unstubAllGlobals());
+
+describe('audio player', () => {
+  it('maps 0xLLLLRRRR volume to the louder channel', () => {
+    expect(volumeToGain(0xffffffff)).toBe(1);
+    expect(volumeToGain(0x0000ffff)).toBe(1);
+    expect(volumeToGain(0xffff0000)).toBe(1);
+    expect(volumeToGain(0x80000000)).toBeCloseTo(0x8000 / 0xffff);
+    expect(volumeToGain(0)).toBe(0);
+  });
+
+  it('a second play of the same id while the first still decodes yields one sound, not two', async () => {
+    const a = installFakeAudio();
+    const p = new AudioPlayer(() => undefined);
+    p.handle({ type: 'audio', op: 'play', id: 1, wav: wav(), loop: false });
+    p.handle({ type: 'audio', op: 'play', id: 1, wav: wav(), loop: true });
+    a.decodes[0]();
+    a.decodes[1]();
+    await flush();
+    expect(a.started).toHaveLength(1);
+    expect(a.started[0].loop).toBe(true);
+  });
+
+  it('a stop that arrives during decoding cancels the sound; stop-all cancels every pending one', async () => {
+    const a = installFakeAudio();
+    const p = new AudioPlayer(() => undefined);
+    p.handle({ type: 'audio', op: 'play', id: 1, wav: wav(), loop: false });
+    p.handle({ type: 'audio', op: 'stop', id: 1 });
+    p.handle({ type: 'audio', op: 'play', id: 2, wav: wav(), loop: false });
+    p.handle({ type: 'audio', op: 'play', id: 3, wav: wav(), loop: false });
+    p.handle({ type: 'audio', op: 'stop', id: null });
+    a.decodes.forEach((d) => d());
+    await flush();
+    expect(a.started).toHaveLength(0);
+    // A later play of a cancelled id works normally.
+    p.handle({ type: 'audio', op: 'play', id: 1, wav: wav(), loop: false });
+    a.decodes.at(-1)!();
+    await flush();
+    expect(a.playing()).toBe(1);
+    p.stop(null);
+    expect(a.playing()).toBe(0);
+  });
+});

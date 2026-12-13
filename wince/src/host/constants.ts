@@ -44,6 +44,14 @@ export const LOG_BATCH_MAX = 2000;
 
 /** Initial capacity for wce_emu_list output. */
 export const LIST_INITIAL_CAP = 64 * 1024;
+/** Calls of a needed-length export before giving up (its answer keeps growing). */
+export const NEEDED_MAX_ATTEMPTS = 8;
+
+/** Base-layer read cache: block size, and the most bytes kept (FileReaderSync costs a round trip per call). */
+export const READ_CACHE_BLOCK = 64 * 1024;
+export const READ_CACHE_MAX_BYTES = 32 * 1024 * 1024;
+/** Reads longer than this many blocks bypass the cache (bulk reads gain nothing from it). */
+export const READ_CACHE_MAX_SPAN_BLOCKS = 4;
 
 /** OPFS layout: <root>/wince-overlays/<key>/{meta.json,data.bin}; <root>/wince-storage/<key>. */
 export const OPFS_OVERLAY_DIR = 'wince-overlays';

@@ -142,6 +142,8 @@ export class OverlayStore {
 
   /** Writes the metadata if it changed, then flushes both handles. */
   sync(): void {
+    // Data first: metadata must never point at extents whose contents are not on disk yet.
+    this.data.flush();
     if (this.dirty) {
       const bytes = utf8(JSON.stringify({ version: OVERLAY_META_VERSION, entries: [...this.entries.values()] } satisfies MetaFile));
       this.meta.truncate(0);
@@ -149,7 +151,6 @@ export class OverlayStore {
       this.dirty = false;
     }
     this.meta.flush();
-    this.data.flush();
   }
 
   /** Marks the metadata changed. `now` = structural change, written immediately. */

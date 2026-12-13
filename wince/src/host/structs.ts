@@ -1,5 +1,5 @@
 /** Binary records exchanged with the wasm through linear memory (little-endian), and needed-length buffer helpers. */
-import { GLYPH_HEADER_SIZE, METRICS_SIZE, RESULT_MISSING, STAT_SIZE } from './constants';
+import { GLYPH_HEADER_SIZE, METRICS_SIZE, NEEDED_MAX_ATTEMPTS, RESULT_MISSING, STAT_SIZE } from './constants';
 
 export interface StatRecord {
   isDir: boolean;
@@ -103,7 +103,9 @@ export function callNeeded(
   initialCap: number,
 ): Uint8Array | null {
   let cap = Math.max(1, initialCap);
-  for (;;) {
+  // The answer may change between calls (a directory filling up), so retry, but not forever.
+  for (let attempt = 0; ; attempt++) {
+    if (attempt >= NEEDED_MAX_ATTEMPTS) throw new Error(`needed-length call did not settle after ${attempt} attempts`);
     const allocated = cap;
     const ptr = alloc(allocated);
     let needed: number;

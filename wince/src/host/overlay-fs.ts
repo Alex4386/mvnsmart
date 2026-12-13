@@ -286,6 +286,7 @@ export class MountFs {
   }
 
   close(): void {
+    this.base.dropCache();
     this.store.close();
   }
 }

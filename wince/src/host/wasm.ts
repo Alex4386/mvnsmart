@@ -104,7 +104,7 @@ export class WasmApi {
   /** Copies bytes into a fresh wasm allocation for the duration of fn. */
   withBytes<T>(data: Uint8Array, fn: (ptr: number, len: number) => T): T {
     const len = data.length;
-    const ptr = this.x.wce_alloc(Math.max(1, len));
+    const ptr = this.alloc(Math.max(1, len));
     try {
       this.mem.write(ptr, data);
       return fn(ptr, len);
@@ -137,17 +137,30 @@ export class WasmApi {
     this.withBytes(data, (p, l) => this.x.wce_emu_push_gps(emu, p, l));
   }
 
-  /** wce_emu_list → parsed JSON, or null if the directory does not exist. */
-  list(emu: number, cePath: string): unknown {
+  /** wce_emu_list → the JSON text, or null if the directory does not exist. */
+  listJson(emu: number, cePath: string): string | null {
     const out = this.withString(cePath, (pp, pl) =>
       callNeeded(
-        (n) => this.x.wce_alloc(n),
+        (n) => this.alloc(n),
         (p, n) => this.x.wce_free(p, n),
         (op, cap) => this.x.wce_emu_list(emu, pp, pl, op, cap),
         (p, n) => this.mem.bytes(p, n),
         LIST_INITIAL_CAP,
       ),
     );
-    return out === null ? null : JSON.parse(fromUtf8(out));
+    return out === null ? null : fromUtf8(out);
+  }
+
+  /** wce_emu_list → parsed JSON, or null if the directory does not exist. */
+  list(emu: number, cePath: string): unknown {
+    const json = this.listJson(emu, cePath);
+    return json === null ? null : JSON.parse(json);
+  }
+
+  /** wce_alloc that never hands out 0 (writing there would corrupt the module's static data). */
+  private alloc(len: number): number {
+    const ptr = this.x.wce_alloc(len) >>> 0;
+    if (ptr === 0) throw new Error(`wce_alloc(${len}) failed: out of wasm memory`);
+    return ptr;
   }
 }

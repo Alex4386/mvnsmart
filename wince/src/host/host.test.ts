@@ -75,6 +75,9 @@ describe('run loop', () => {
         },
         nextWake: () => 100,
         exited: () => exited++,
+        failed: (e) => {
+          throw e;
+        },
       },
       f.sched,
     );
@@ -95,7 +98,9 @@ describe('run loop', () => {
     const f = fakeScheduler();
     let steps = 0;
     let mode = STEP_BUSY;
-    const loop = new RunLoop({ step: () => (f.advance(5), steps++, mode), nextWake: () => Infinity, exited: () => undefined }, f.sched);
+    const loop = new RunLoop({ step: () => (f.advance(5), steps++, mode), nextWake: () => Infinity, exited: () => undefined, failed: (e) => {
+      throw e;
+    } }, f.sched);
     loop.start();
     mode = STEP_BUSY;
     // One turn runs until the slice budget (16 ms) is used, then queues another turn.

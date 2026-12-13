@@ -71,7 +71,7 @@ export function Explorer({ ctrl, path, onPath, onClose, onRunWithArgs, style }: 
 
   const onKey = (ev: KeyboardEvent) => {
     const n = entries?.length ?? 0;
-    if (ev.key === 'ArrowDown') setSel((s) => Math.min(n - 1, s + 1));
+    if (ev.key === 'ArrowDown') setSel((s) => Math.max(0, Math.min(n - 1, s + 1)));
     else if (ev.key === 'ArrowUp') setSel((s) => Math.max(0, s - 1));
     else if (ev.key === 'Home') setSel(0);
     else if (ev.key === 'End') setSel(Math.max(0, n - 1));

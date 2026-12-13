@@ -12,6 +12,8 @@ const post = (msg: FromWorker, transfer: Transferable[] = []): void => scope.pos
 const host = new EmulatorHost(post);
 
 async function handle(msg: ToWorker): Promise<void> {
+  // After a wasm trap the instance is unusable: replace it before anything else talks to it.
+  if (msg.type !== 'init') await host.recover();
   switch (msg.type) {
     case 'init':
       return host.init(msg.config, msg.canvas, msg.wasmUrl);

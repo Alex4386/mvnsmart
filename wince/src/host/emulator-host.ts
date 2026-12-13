@@ -30,6 +30,11 @@ const SOURCE = 'host';
 
 export class EmulatorHost {
   private api: WasmApi | null = null;
+  private module: WebAssembly.Module | null = null;
+  /** The instance trapped and must not be called again; recover() replaces it. */
+  private trapped = false;
+  /** Inside run(), before the program is reported as running. */
+  private starting = false;
   private emu = 0;
   private config: EmulatorConfig | null = null;
   /** Set when the config changed after the emulator was created; the next run recreates it. */
@@ -51,11 +56,13 @@ export class EmulatorHost {
 
   constructor(private readonly post: Post) {
     this.display = new Display(null, post);
+    // step/nextWake are called raw: the loop catches a trap and reports it through failed().
     this.loop = new RunLoop(
       {
-        step: () => (this.emu ? this.api!.x.wce_emu_step(this.emu, STEP_BUDGET_MS) : STEP_EXITED),
-        nextWake: () => (this.emu ? this.api!.x.wce_emu_next_wake(this.emu) : Infinity),
+        step: () => (this.emu && this.api ? this.api.x.wce_emu_step(this.emu, STEP_BUDGET_MS) : STEP_EXITED),
+        nextWake: () => (this.emu && this.api ? this.api.x.wce_emu_next_wake(this.emu) : Infinity),
         exited: () => this.onExited(),
+        failed: (e, threw) => this.onStepFailed(e, threw),
       },
       browserScheduler(),
     );
@@ -106,9 +113,12 @@ export class EmulatorHost {
   private async instantiate(wasmUrl: string): Promise<void> {
     const root = await opfsRoot();
     this.storage ??= await KeyValueStorage.open(root, (m) => this.log(2, SOURCE, m));
-    this.fonts ??= new FontRasterizer();
-    if (!this.fonts.available) this.log(2, SOURCE, 'OffscreenCanvas is unavailable: text will not render');
-    const module = await fetchWasm(wasmUrl);
+    if (!this.fonts) {
+      this.fonts = new FontRasterizer();
+      if (!this.fonts.available) this.log(2, SOURCE, 'OffscreenCanvas is unavailable: text will not render');
+    }
+    this.module ??= await fetchWasm(wasmUrl);
+    const module = this.module;
     let api: WasmApi | null = null;
     const imports = buildImports(
       {
@@ -129,6 +139,56 @@ export class EmulatorHost {
     const instance = await WebAssembly.instantiate(module, imports);
     api = new WasmApi(WasmApi.check(instance));
     this.api = api;
+    this.trapped = false;
+  }
+
+  // ── Wasm traps ──
+
+  /**
+   * Calls into the wasm. A trap (a Rust panic aborts; also unreachable or out-of-bounds) leaves the instance in an
+   * unknown state (the emulator slot stays busy, the allocator may be mid-update), so the instance is abandoned: the
+   * running program is reported as crashed and the next message re-instantiates the module (mounts are re-attached).
+   */
+  private call<T>(what: string, fallback: T, fn: (api: WasmApi, emu: number) => T): T {
+    if (!this.api || this.trapped) return fallback;
+    try {
+      return fn(this.api, this.emu);
+    } catch (e) {
+      this.onTrap(what, e);
+      return fallback;
+    }
+  }
+
+  private onTrap(what: string, e: unknown): void {
+    const err = e instanceof Error ? e : new Error(String(e));
+    const wasRunning = this.running;
+    this.stopLoop();
+    this.trapped = true;
+    this.api = null;
+    this.emu = 0;
+    this.registry.closeAllFds();
+    const reason = `wince.wasm trapped in ${what}: ${err.message}`;
+    this.log(3, SOURCE, reason);
+    this.flushLogs();
+    // Only a program that runs (or is starting) can crash; a trap in list/mount while idle is just logged.
+    if (!wasRunning && !this.starting) return;
+    const backtrace = (err.stack ?? '').split('\n').map((l) => l.trim()).filter((l) => l !== '' && !l.endsWith(err.message));
+    this.post({ type: 'crash', reason, pc: 0, regs: [], backtrace });
+    this.post({ type: 'state', state: 'crashed', detail: reason });
+    this.terminalStateSent = true;
+  }
+
+  /** Re-instantiates the module after a trap. Called before every message except init. */
+  async recover(): Promise<void> {
+    if (!this.trapped || !this.module || !this.config) return;
+    try {
+      await this.instantiate('');
+      this.createEmu();
+      this.log(1, SOURCE, 'Emulator restarted after the trap');
+    } catch (e) {
+      this.log(3, SOURCE, `Cannot restart the emulator: ${(e as Error).message ?? e}`);
+    }
+    this.flushLogs();
   }
 
   /** (Re)creates the emulator with the current config and re-attaches every mount. */
@@ -179,7 +239,7 @@ export class EmulatorHost {
     const fs = new MountFs(new BaseLayer(spec, fileReaderSyncReader()), store);
     const rec = this.registry.add(spec.cePath, fs, handles !== null);
     let ok = true;
-    if (this.api && this.emu) ok = this.api.mount(this.emu, spec.cePath, rec.id) !== 0;
+    if (this.api && this.emu) ok = this.call('wce_emu_mount', 0, (a, emu) => a.mount(emu, spec.cePath, rec.id)) !== 0;
     if (!ok) this.log(3, SOURCE, `Cannot mount ${spec.cePath}`);
     else this.log(1, SOURCE, `Mounted ${spec.files.length} files at ${spec.cePath}${handles ? '' : ' (writes in memory)'}`);
     this.post({ type: 'mounted', cePath: spec.cePath, ok, persistent: handles !== null, error: ok ? warning : `Cannot mount ${spec.cePath}` });
@@ -188,7 +248,7 @@ export class EmulatorHost {
   unmount(cePath: string): void {
     const rec = this.registry.byPath(cePath);
     if (!rec) return;
-    if (this.api && this.emu) this.api.unmount(this.emu, rec.cePath);
+    if (this.api && this.emu) this.call('wce_emu_unmount', 0, (a, emu) => a.unmount(emu, rec.cePath));
     this.registry.unmount(rec.id);
   }
 
@@ -197,17 +257,36 @@ export class EmulatorHost {
       this.post({ type: 'listResult', reqId, entries: null, error: 'The emulator is not ready' });
       return;
     }
+    const json = this.call<string | null | undefined>('wce_emu_list', undefined, (a, emu) => a.listJson(emu, cePath));
+    if (json === undefined) {
+      this.post({ type: 'listResult', reqId, entries: null, error: 'The emulator failed (see the log)' });
+      return;
+    }
+    if (json === null) {
+      this.post({ type: 'listResult', reqId, entries: null, error: `${cePath} does not exist` });
+      return;
+    }
     try {
-      const raw = this.api.list(this.emu, cePath);
-      if (raw === null) this.post({ type: 'listResult', reqId, entries: null, error: `${cePath} does not exist` });
-      else this.post({ type: 'listResult', reqId, entries: parseList(raw) });
+      this.post({ type: 'listResult', reqId, entries: parseList(JSON.parse(json)) });
     } catch (e) {
-      this.post({ type: 'listResult', reqId, entries: null, error: (e as Error).message ?? String(e) });
+      this.post({ type: 'listResult', reqId, entries: null, error: `Bad listing from the emulator: ${(e as Error).message ?? e}` });
+    }
+  }
+
+  /** createEmu, reporting failures. A trap abandons the instance (see call). */
+  private tryCreateEmu(): boolean {
+    try {
+      this.createEmu();
+      return true;
+    } catch (e) {
+      if (e instanceof WebAssembly.RuntimeError) this.onTrap('wce_emu_new', e);
+      else this.log(3, SOURCE, (e as Error).message ?? String(e));
+      return false;
     }
   }
 
   run(exePath: string, cmdLine: string): void {
-    if (!this.api || !this.emu) {
+    if (!this.api) {
       this.post({ type: 'state', state: 'exited', detail: 'The emulator is not ready' });
       return;
     }
@@ -215,20 +294,25 @@ export class EmulatorHost {
       this.log(2, SOURCE, 'A program is already running');
       return;
     }
+    this.starting = true;
+    this.terminalStateSent = false;
     try {
       // Each run gets a fresh process; a changed config (resolution, registry seed...) applies here.
-      if (this.ranBefore || this.configDirty) this.createEmu();
+      // (No emulator at all: an earlier wce_emu_new failed; try again.)
+      if ((this.ranBefore || this.configDirty || !this.emu) && !this.tryCreateEmu()) {
+        this.flushLogs();
+        if (!this.terminalStateSent) this.post({ type: 'state', state: 'exited', detail: 'Cannot create the emulator (see the log)' });
+        return;
+      }
       this.ranBefore = true;
-      this.terminalStateSent = false;
-      if (this.api.run(this.emu, exePath, cmdLine) !== 1) {
+      const started = this.call('wce_emu_run', 0, (a, emu) => a.run(emu, exePath, cmdLine));
+      if (started !== 1) {
         this.flushLogs();
         if (!this.terminalStateSent) this.post({ type: 'state', state: 'exited', detail: `Could not start ${exePath} (see the log)` });
         return;
       }
-    } catch (e) {
-      this.flushLogs();
-      this.post({ type: 'state', state: 'crashed', detail: `Emulator error: ${(e as Error).message ?? e}` });
-      return;
+    } finally {
+      this.starting = false;
     }
     this.running = true;
     this.post({ type: 'state', state: 'running', detail: exePath });
@@ -240,7 +324,7 @@ export class EmulatorHost {
 
   stop(): void {
     if (!this.api || !this.emu || !this.running) return;
-    this.api.x.wce_emu_stop(this.emu);
+    this.call('wce_emu_stop', undefined, (a, emu) => a.x.wce_emu_stop(emu));
     this.loop.kick();
   }
 
@@ -248,17 +332,17 @@ export class EmulatorHost {
     if (!this.api || !this.emu || !this.running) return;
     if (ev.kind === 'pointer') {
       const action = ev.action === 'down' ? POINTER_DOWN : ev.action === 'move' ? POINTER_MOVE : POINTER_UP;
-      this.api.x.wce_emu_pointer(this.emu, action, Math.round(ev.x), Math.round(ev.y));
+      this.call('wce_emu_pointer', undefined, (a, emu) => a.x.wce_emu_pointer(emu, action, Math.round(ev.x), Math.round(ev.y)));
     } else {
       const ch = ev.char ? (ev.char.codePointAt(0) ?? 0) : 0;
-      this.api.x.wce_emu_key(this.emu, ev.action === 'down' ? 1 : 0, ev.vk >>> 0, ch);
+      this.call('wce_emu_key', undefined, (a, emu) => a.x.wce_emu_key(emu, ev.action === 'down' ? 1 : 0, ev.vk >>> 0, ch));
     }
     this.loop.kick();
   }
 
   nmea(data: string): void {
     if (!this.api || !this.emu) return;
-    this.api.pushGps(this.emu, utf8(data));
+    this.call('wce_emu_push_gps', undefined, (a, emu) => a.pushGps(emu, utf8(data)));
     this.loop.kick();
   }
 
@@ -267,12 +351,10 @@ export class EmulatorHost {
     this.config = { ...this.config, ...partial };
     this.configDirty = true;
     // Nothing runs and nothing ran: apply now, so listings and the next run see it.
-    if (this.api && !this.running && !this.ranBefore) {
-      try {
-        this.createEmu();
-      } catch (e) {
-        this.log(3, SOURCE, (e as Error).message ?? String(e));
-      }
+    if (this.api && !this.running && (!this.ranBefore || !this.emu)) {
+      const hadEmu = this.emu !== 0;
+      // A config that failed init (phase 'error' in the shell) was fixed: the emulator is usable now.
+      if (this.tryCreateEmu() && !hadEmu) this.post({ type: 'ready' });
     }
   }
 
@@ -308,6 +390,17 @@ export class EmulatorHost {
     if (this.statsTimer !== null) clearInterval(this.statsTimer);
     this.statsTimer = null;
     this.running = false;
+  }
+
+  /** The loop stopped on a thrown error (a trap) or an unexpected step code. */
+  private onStepFailed(e: Error, threw: boolean): void {
+    if (threw) {
+      this.onTrap('wce_emu_step', e);
+      return;
+    }
+    // A bad step code (e.g. an invalid handle): the program is gone.
+    this.log(3, SOURCE, e.message);
+    this.onExited();
   }
 
   private onExited(): void {
