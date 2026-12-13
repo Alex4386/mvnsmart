@@ -6,7 +6,8 @@
 //!   App.exe 0xda244: `mov r0, #8; ldr r1, [global]` then __rt_udiv, and the result in R0 is used as the
 //!   quotient. 0xc766c: `mov r0, #100; mul r1, r3, r0; mov r0, r4` (x*100 / total). 0x46b04: rand() goes to R1,
 //!   the count to R0, and after the call `mov r5, r1` takes the remainder (rand() % n). Many sites test R0 against
-//!   0 right before the call (the divide-by-zero guard on the divisor).
+//!   0 right before the call (the divide-by-zero guard on the divisor), e.g. 0x4ac44:
+//!   `cmp r11, #0; beq ..; mov r0, r11; mov r1, r10` then the call (independently re-checked in the audit).
 //! - __rt_sdiv64by64: DIVIDEND in R0:R1, DIVISOR in R2:R3 (note: the opposite order of the 32-bit helpers);
 //!   quotient in R0:R1. mfcce400.dll 0x10c89c: `subs r0, r2, r0; sbc r1, r3, r1; ldr r2, =10000000; mov r3, #0`
 //!   (a FILETIME difference divided by 10^7), 0x10ca44: R2:R3 = 86400 (seconds per day), and 0x102050 (MulDiv):

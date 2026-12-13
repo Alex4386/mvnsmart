@@ -75,9 +75,14 @@ fn s_cpy<const W: bool>(e: &mut Emu, c: &mut ApiCall) -> ApiResult {
 /// strncpy: copies at most n units and pads with NULs up to n (no terminator if src is longer).
 fn s_ncpy<const W: bool>(e: &mut Emu, c: &mut ApiCall) -> ApiResult {
     let (d, s, n) = (c.regs[0], c.regs[1], c.regs[2] as usize);
-    let mut v = read_str::<W>(e, s, Some(n));
-    v.resize(n, 0);
+    let v = read_str::<W>(e, s, Some(n));
     write_str::<W>(e, d, &v);
+    // Pad in guest memory instead of building an n-unit host buffer: a huge n must fault in the guest like the
+    // real strncpy, not exhaust host memory.
+    let pad = (n - v.len()) as u64 * unit::<W>() as u64;
+    if pad > 0 {
+        mem::fill(e, d.wrapping_add(v.len() as u32 * unit::<W>()), pad.min(u32::MAX as u64) as usize, 0);
+    }
     ApiResult::Ret(d)
 }
 
@@ -265,18 +270,55 @@ fn m_set(e: &mut Emu, c: &mut ApiCall) -> ApiResult {
     ApiResult::Ret(d)
 }
 
+/// memcmp/memchr work through guest memory a page at a time: they stop at the first difference / match like the real
+/// functions (never touching a page past it), and a large `n` costs no host buffer of that size.
+fn page_chunk(addrs: &[u32], remaining: usize) -> usize {
+    use wince_core::abi::{PAGE_MASK, PAGE_SIZE};
+    addrs.iter().map(|&a| (PAGE_SIZE - (a & PAGE_MASK)) as usize).fold(remaining, usize::min)
+}
+
+/// Compares two byte slices like memcmp (or _memicmp with ASCII folding).
+pub fn mem_order(x: &[u8], y: &[u8], icase: bool) -> Ordering {
+    if icase {
+        x.iter().map(u8::to_ascii_lowercase).cmp(y.iter().map(u8::to_ascii_lowercase))
+    } else {
+        x.cmp(y)
+    }
+}
+
 fn m_cmp_impl(e: &mut Emu, c: &ApiCall, icase: bool) -> ApiResult {
     let (a, b, n) = (c.regs[0], c.regs[1], c.regs[2] as usize);
-    let x = mem::read(e, a, n);
-    let y = mem::read(e, b, n);
-    let o = if icase { x.to_ascii_lowercase().cmp(&y.to_ascii_lowercase()) } else { x.cmp(&y) };
-    sign(o)
+    let mut off = 0usize;
+    while off < n {
+        let (pa, pb) = (a.wrapping_add(off as u32), b.wrapping_add(off as u32));
+        let k = page_chunk(&[pa, pb], n - off);
+        let x = mem::read(e, pa, k);
+        let y = mem::read(e, pb, k);
+        let o = mem_order(&x, &y, icase);
+        if o != Ordering::Equal || e.kernel.pending_fault.is_some() {
+            return sign(o);
+        }
+        off += k;
+    }
+    sign(Ordering::Equal)
 }
 
 fn m_chr(e: &mut Emu, c: &mut ApiCall) -> ApiResult {
     let (s, ch, n) = (c.regs[0], c.regs[1] as u8, c.regs[2] as usize);
-    let v = mem::read(e, s, n);
-    ApiResult::Ret(v.iter().position(|&b| b == ch).map_or(0, |p| s + p as u32))
+    let mut off = 0usize;
+    while off < n {
+        let at = s.wrapping_add(off as u32);
+        let k = page_chunk(&[at], n - off);
+        let v = mem::read(e, at, k);
+        if let Some(p) = v.iter().position(|&b| b == ch) {
+            return ApiResult::Ret(at + p as u32);
+        }
+        if e.kernel.pending_fault.is_some() {
+            break;
+        }
+        off += k;
+    }
+    ApiResult::Ret(0)
 }
 
 pub fn register(t: &mut ApiTable) {

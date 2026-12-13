@@ -32,6 +32,8 @@ mod strings;
 mod util;
 
 #[cfg(test)]
+mod audit_tests;
+#[cfg(test)]
 mod tests;
 
 #[derive(Default)]

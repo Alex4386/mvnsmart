@@ -72,12 +72,34 @@ fn m_fmod(e: &mut Emu, c: &mut ApiCall) -> ApiResult {
     ApiResult::f64(x % y)
 }
 
+/// ldexp/scalbn: x * 2^n with a single final rounding (the musl algorithm). Scaling in steps of 2^1023 and
+/// 2^(-1022+53) keeps every intermediate exact, so subnormal and overflowing results round correctly.
+pub fn ldexp(mut x: f64, mut n: i32) -> f64 {
+    let p1023 = f64::from_bits(0x7FE0_0000_0000_0000); // 2^1023
+    let pm969 = f64::from_bits(0x0360_0000_0000_0000); // 2^-969 = 2^-1022 * 2^53
+    if n > 1023 {
+        x *= p1023;
+        n -= 1023;
+        if n > 1023 {
+            x *= p1023;
+            n -= 1023;
+            n = n.min(1023);
+        }
+    } else if n < -1022 {
+        x *= pm969;
+        n += 969;
+        if n < -1022 {
+            x *= pm969;
+            n += 969;
+            n = n.max(-1022);
+        }
+    }
+    x * f64::from_bits(((0x3FF + n) as u64) << 52)
+}
+
 fn m_ldexp(e: &mut Emu, c: &mut ApiCall) -> ApiResult {
     let (x, n) = (c.arg_f64(e, 0), c.arg_i(e, 2));
-    // Two steps keep intermediate results finite for large |n| with subnormal results.
-    let n = n.clamp(-2200, 2200);
-    let h = n / 2;
-    ApiResult::f64(x * 2f64.powi(h) * 2f64.powi(n - h))
+    ApiResult::f64(ldexp(x, n))
 }
 
 fn m_modf(e: &mut Emu, c: &mut ApiCall) -> ApiResult {

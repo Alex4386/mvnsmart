@@ -12,18 +12,36 @@ pub fn def(t: &mut ApiTable, name: &'static str, f: ApiFn) {
     t.def(DLL, name, f);
 }
 
+/// First chunk (in units) read when scanning a guest string; chunks grow 4x up to the rest of the page.
+const STR_CHUNK: usize = 64;
+
+/// Units that can be read at `addr` without crossing into the next page, capped by `chunk` and `left`.
+/// Strings are read a page-bounded chunk at a time, so scanning never touches a page past the terminator (the
+/// faulting behaviour of a byte-wise scan), while costing one memory call per chunk instead of one per unit.
+pub fn str_chunk_units(addr: u32, unit: usize, chunk: usize, left: usize) -> usize {
+    use wince_core::abi::{PAGE_MASK, PAGE_SIZE};
+    (((PAGE_SIZE - (addr & PAGE_MASK)) as usize) / unit).min(chunk).min(left)
+}
+
 /// Bytes of the NUL-terminated narrow string at `addr` (without the NUL), at most `max` bytes.
 pub fn astr_bytes(emu: &mut Emu, addr: u32, max: Option<usize>) -> Vec<u8> {
     let max = max.unwrap_or(MAX_GUEST_STR).min(MAX_GUEST_STR);
     let mut v = Vec::new();
     let mut a = addr;
+    let mut chunk = STR_CHUNK;
     while v.len() < max {
-        let b = mem::r8(emu, a) as u8;
-        if b == 0 || emu.kernel.pending_fault.is_some() {
+        let k = str_chunk_units(a, 1, chunk, max - v.len());
+        let b = mem::read(emu, a, k);
+        if emu.kernel.pending_fault.is_some() {
             break;
         }
-        v.push(b);
-        a = a.wrapping_add(1);
+        if let Some(z) = b.iter().position(|&x| x == 0) {
+            v.extend_from_slice(&b[..z]);
+            break;
+        }
+        v.extend_from_slice(&b);
+        a = a.wrapping_add(k as u32);
+        chunk = (chunk * 4).min(wince_core::abi::PAGE_SIZE as usize);
     }
     v
 }
@@ -33,13 +51,31 @@ pub fn wstr_units(emu: &mut Emu, addr: u32, max: Option<usize>) -> Vec<u16> {
     let max = max.unwrap_or(MAX_GUEST_STR).min(MAX_GUEST_STR);
     let mut v = Vec::new();
     let mut a = addr;
+    let mut chunk = STR_CHUNK;
     while v.len() < max {
-        let u = mem::r16(emu, a) as u16;
-        if u == 0 || emu.kernel.pending_fault.is_some() {
+        let k = str_chunk_units(a, 2, chunk, max - v.len());
+        if k == 0 {
+            // An odd address with one byte left in the page: this unit straddles two pages.
+            let u = mem::r16(emu, a) as u16;
+            if u == 0 || emu.kernel.pending_fault.is_some() {
+                break;
+            }
+            v.push(u);
+            a = a.wrapping_add(2);
+            continue;
+        }
+        let b = mem::read(emu, a, 2 * k);
+        if emu.kernel.pending_fault.is_some() {
             break;
         }
-        v.push(u);
-        a = a.wrapping_add(2);
+        let units = b.as_chunks::<2>().0.iter().map(|p| u16::from_le_bytes(*p));
+        let before = v.len();
+        v.extend(units.take_while(|&u| u != 0));
+        if v.len() - before < k {
+            break;
+        }
+        a = a.wrapping_add(2 * k as u32);
+        chunk = (chunk * 4).min(wince_core::abi::PAGE_SIZE as usize);
     }
     v
 }

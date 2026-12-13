@@ -1,7 +1,8 @@
 //! printf floating-point conversions, formatted like the MSVC CRT of the CE 5.0 era:
 //! - exponents always have at least 3 digits: "1.000000e+000", "1.5E-010";
 //! - -0.0 prints a minus sign ("-0.000000");
-//! - infinities and NaNs print as "1.#INF", "1.#QNAN", "1.#SNAN" and "-1.#IND" (the default "indefinite" NaN), padded
+//! - infinities and NaNs print as "1.#INF", "1.#QNAN", "1.#SNAN" and "-1.#IND" (the default "indefinite" NaN, whose
+//!   sign bit is set), with the sign of the value, padded
 //!   with zeros to the precision for %e/%f ("1.#INF00"); unlike MSVC we do not round these strings when the
 //!   precision is shorter than the text.
 //! - like MSVC's _fltout, at most 17 significant digits are exact; later digits are zeros, and rounding to the
@@ -28,7 +29,7 @@ pub fn format_float(v: f64, conv: u8, prec: Option<usize>, alt: bool) -> (bool, 
         }
     };
     let body = if upper { body.to_ascii_uppercase() } else { body };
-    let neg = if v.is_nan() { v.to_bits() == INDEFINITE_BITS } else { neg };
+    // MSVC prints the sign of every NaN ("-1.#QNAN0" for a negative quiet NaN with a payload).
     (neg, body)
 }
 

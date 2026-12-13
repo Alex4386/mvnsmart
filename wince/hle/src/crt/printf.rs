@@ -69,6 +69,12 @@ pub fn format(fmt: &[u16], opts: FmtOpts, args: &mut dyn FmtArgs) -> Vec<u16> {
     let mut out: Vec<u16> = Vec::with_capacity(fmt.len() + 16);
     let mut i = 0;
     let at = |k: usize| fmt.get(k).copied().unwrap_or(0);
+    // Flags, widths and size prefixes are ASCII: a non-ASCII unit (e.g. a Hangul syllable whose low byte is '-')
+    // must never be mistaken for one.
+    let ac = |k: usize| match at(k) {
+        u @ 0..=0x7F => u as u8,
+        _ => 0xFF,
+    };
     while i < fmt.len() {
         let c = fmt[i];
         if c == 0 {
@@ -82,7 +88,7 @@ pub fn format(fmt: &[u16], opts: FmtOpts, args: &mut dyn FmtArgs) -> Vec<u16> {
         i += 1;
         let mut sp = Spec::default();
         loop {
-            match at(i) as u8 {
+            match ac(i) {
                 b'-' => sp.left = true,
                 b'+' => sp.plus = true,
                 b' ' => sp.space = true,
@@ -121,7 +127,7 @@ pub fn format(fmt: &[u16], opts: FmtOpts, args: &mut dyn FmtArgs) -> Vec<u16> {
             }
         }
         let mut size = Size::Default;
-        match at(i) as u8 {
+        match ac(i) {
             b'h' => {
                 size = Size::Short;
                 i += 1;
@@ -162,7 +168,7 @@ pub fn format(fmt: &[u16], opts: FmtOpts, args: &mut dyn FmtArgs) -> Vec<u16> {
         i += 1;
         let field = convert(conv, &sp, size, opts, args, out.len());
         match field {
-            Field::Text { prefix, body, numeric } => pad(&mut out, &sp, prefix, body, numeric),
+            Field::Text { prefix, body, zero_ok, src_len } => pad(&mut out, &sp, prefix, body, zero_ok, src_len),
             Field::None => {}
         }
     }
@@ -173,23 +179,32 @@ pub fn format(fmt: &[u16], opts: FmtOpts, args: &mut dyn FmtArgs) -> Vec<u16> {
 }
 
 enum Field {
-    /// `prefix` (sign, 0x) goes before zero padding; `numeric` allows the '0' flag.
-    Text { prefix: Vec<u16>, body: Vec<u16>, numeric: bool },
+    /// `prefix` (sign, 0x) goes before zero padding; `zero_ok` lets the '0' flag pad with zeros.
+    /// `src_len`: the length the field width is measured against, when it differs from the output length.
+    Text { prefix: Vec<u16>, body: Vec<u16>, zero_ok: bool, src_len: Option<usize> },
     None,
+}
+
+impl Field {
+    fn plain(body: Vec<u16>, zero_ok: bool) -> Field {
+        Field::Text { prefix: vec![], body, zero_ok, src_len: None }
+    }
 }
 
 fn ascii(s: &str) -> Vec<u16> {
     s.bytes().map(|b| b as u16).collect()
 }
 
-fn pad(out: &mut Vec<u16>, sp: &Spec, prefix: Vec<u16>, body: Vec<u16>, numeric: bool) {
-    let len = prefix.len() + body.len();
+/// MSVC's _output: the padding is `width - textlen - prefixlen`, where textlen of a %s/%S string counts the units of
+/// the *source* string (wide characters, or bytes of a narrow string), not of the converted output.
+fn pad(out: &mut Vec<u16>, sp: &Spec, prefix: Vec<u16>, body: Vec<u16>, zero_ok: bool, src_len: Option<usize>) {
+    let len = prefix.len() + src_len.unwrap_or(body.len());
     let fill = sp.width.saturating_sub(len);
     if sp.left {
         out.extend_from_slice(&prefix);
         out.extend_from_slice(&body);
         out.extend(std::iter::repeat_n(b' ' as u16, fill));
-    } else if sp.zero && numeric {
+    } else if sp.zero && zero_ok {
         out.extend_from_slice(&prefix);
         out.extend(std::iter::repeat_n(b'0' as u16, fill));
         out.extend_from_slice(&body);
@@ -204,7 +219,7 @@ fn convert(conv: u16, sp: &Spec, size: Size, opts: FmtOpts, args: &mut dyn FmtAr
     let cv = if conv < 0x80 { conv as u8 } else { 0 };
     let allowed = !opts.wsprintf || matches!(cv, b'c' | b'C' | b'd' | b'i' | b'u' | b'x' | b'X' | b's' | b'S');
     if !allowed || cv == 0 {
-        return Field::Text { prefix: vec![], body: vec![conv], numeric: false };
+        return Field::plain(vec![conv], false);
     }
     match cv {
         b'd' | b'i' | b'u' | b'x' | b'X' | b'o' | b'p' => integer(cv, sp, size, args),
@@ -217,7 +232,8 @@ fn convert(conv: u16, sp: &Spec, size: Size, opts: FmtOpts, args: &mut dyn FmtAr
             };
             let units: Vec<u16> = if wide_arg { vec![v as u16] } else { vec![v as u8 as u16] };
             let body = to_output(&units, wide_arg, opts);
-            Field::Text { prefix: vec![], body, numeric: false }
+            // MSVC keeps the '0' flag for %c and %s (only integers with a precision drop it): "%05s" -> "000ab".
+            Field::plain(body, true)
         }
         b's' | b'S' => {
             let p = args.next();
@@ -237,8 +253,9 @@ fn convert(conv: u16, sp: &Spec, size: Size, opts: FmtOpts, args: &mut dyn FmtAr
             } else {
                 args.astr(p, sp.prec).into_iter().map(|b| b as u16).collect()
             };
+            let src_len = units.len();
             let body = if p == 0 { units } else { to_output(&units, wide_arg, opts) };
-            Field::Text { prefix: vec![], body, numeric: false }
+            Field::Text { prefix: vec![], body, zero_ok: true, src_len: Some(src_len) }
         }
         b'e' | b'E' | b'f' | b'g' | b'G' => {
             let lo = args.next() as u64;
@@ -246,7 +263,8 @@ fn convert(conv: u16, sp: &Spec, size: Size, opts: FmtOpts, args: &mut dyn FmtAr
             let v = f64::from_bits(lo | (hi << 32));
             let (neg, body) = format_float(v, cv, sp.prec, sp.alt);
             let sign = if neg { "-" } else if sp.plus { "+" } else if sp.space { " " } else { "" };
-            Field::Text { prefix: ascii(sign), body: ascii(&body), numeric: v.is_finite() }
+            // MSVC also pads 1.#INF / 1.#QNAN with zeros under the '0' flag.
+            Field::Text { prefix: ascii(sign), body: ascii(&body), zero_ok: true, src_len: None }
         }
         b'n' => {
             let p = args.next();
@@ -254,8 +272,8 @@ fn convert(conv: u16, sp: &Spec, size: Size, opts: FmtOpts, args: &mut dyn FmtAr
             args.store(p, written as u32, size_bytes);
             Field::None
         }
-        b'%' => Field::Text { prefix: vec![], body: vec![b'%' as u16], numeric: false },
-        _ => Field::Text { prefix: vec![], body: vec![conv], numeric: false },
+        b'%' => Field::plain(vec![b'%' as u16], false),
+        _ => Field::plain(vec![conv], false),
     }
 }
 
@@ -293,7 +311,8 @@ fn integer(cv: u8, sp: &Spec, size: Size, args: &mut dyn FmtArgs) -> Field {
         b'p' => format!("{mag:08X}"),
         _ => format!("{mag}"),
     };
-    let numeric_zero_ok = sp.prec.is_none();
+    // A precision (and %p, which has an implicit precision of 8) cancels the '0' flag.
+    let zero_ok = sp.prec.is_none() && cv != b'p';
     if let (true, Some(p)) = (cv != b'p', sp.prec) {
         if p == 0 && mag == 0 {
             digits.clear();
@@ -320,5 +339,5 @@ fn integer(cv: u8, sp: &Spec, size: Size, args: &mut dyn FmtArgs) -> Field {
             _ => {}
         }
     }
-    Field::Text { prefix: ascii(&prefix), body: ascii(&digits), numeric: numeric_zero_ok }
+    Field::Text { prefix: ascii(&prefix), body: ascii(&digits), zero_ok, src_len: None }
 }

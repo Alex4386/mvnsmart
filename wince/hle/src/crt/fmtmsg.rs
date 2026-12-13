@@ -114,12 +114,14 @@ pub fn expand(tpl: &[u16], ignore_inserts: bool, max_width: u32, insert: &mut dy
                 continue;
             }
             _ => {
-                if ignore_inserts && n != 0 && !matches!(n as u8, b'n' | b'r' | b't' | b'%' | b'.' | b'!' | b' ') {
+                // Escapes are ASCII; a non-ASCII unit after '%' (whose low byte may look like 'n') is literal.
+                let na = if n < 0x80 { n as u8 } else { 0xFF };
+                if ignore_inserts && n != 0 && !matches!(na, b'n' | b'r' | b't' | b'%' | b'.' | b'!' | b' ') {
                     out.push(pct);
                     i += 1;
                     continue;
                 }
-                match n as u8 {
+                match na {
                     b'n' => out.extend_from_slice(&[0x0D, 0x0A]),
                     b'r' => out.push(0x0D),
                     b't' => out.push(0x09),
