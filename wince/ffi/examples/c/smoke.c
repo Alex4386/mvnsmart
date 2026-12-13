@@ -4,6 +4,7 @@
 #include "wince.h"
 
 #include <math.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -56,6 +57,14 @@ int main(void) {
     CHECK(sizeof(WceGlyphHeader) == 20);
     CHECK(sizeof(WceFontMetrics) == 20);
     CHECK(sizeof(WcePlatform) == 28 * sizeof(void *));
+    /* Field order must match wince_ffi::WcePlatform (see the Rust test platform_field_offsets). */
+    CHECK(offsetof(WcePlatform, log) == 1 * sizeof(void *));
+    CHECK(offsetof(WcePlatform, fs_stat) == 5 * sizeof(void *));
+    CHECK(offsetof(WcePlatform, fs_set_times) == 18 * sizeof(void *));
+    CHECK(offsetof(WcePlatform, storage_get) == 19 * sizeof(void *));
+    CHECK(offsetof(WcePlatform, present) == 21 * sizeof(void *));
+    CHECK(offsetof(WcePlatform, font_glyph) == 26 * sizeof(void *));
+    CHECK(offsetof(WcePlatform, emit) == 27 * sizeof(void *));
 
     /* NULL platform and bad configs are rejected without crashing. */
     CHECK(wce_emu_new(NULL, NULL) == NULL);

@@ -113,6 +113,8 @@ impl Fonts {
         }
         let m = self.metrics(spec);
         let g = match &self.font {
+            // Without a font, whitespace still advances the pen but draws nothing.
+            None if ch.is_whitespace() => Some(Glyph { advance: m.avg_char_width, ..Glyph::default() }),
             None => Some(box_glyph(spec.height.max(1), m.ascent)),
             Some(font) if font.lookup_glyph_index(ch) == 0 && !ch.is_whitespace() => None,
             Some(font) => {
@@ -210,6 +212,8 @@ mod tests {
         assert_eq!(g.alpha.len(), (g.width * g.height) as usize);
         assert_eq!(g.alpha[0], 255);
         assert!(g.top >= 0);
+        let sp = f.glyph(&spec(16, 400, false), ' ').unwrap();
+        assert_eq!((sp.width, sp.height, sp.advance), (0, 0, m.avg_char_width), "a space is blank, not a box");
     }
 
     #[test]

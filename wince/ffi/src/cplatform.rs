@@ -147,7 +147,8 @@ impl Platform for CPlatform {
         let mut done = 0usize;
         while done < buf.len() {
             let chunk = (buf.len() - done).min(MAX_IO_CHUNK);
-            let r = unsafe { f(self.t.user, fd, (pos + done as u64) as f64, buf[done..].as_mut_ptr(), chunk) };
+            let at = pos.saturating_add(done as u64) as f64;
+            let r = unsafe { f(self.t.user, fd, at, buf[done..].as_mut_ptr(), chunk) };
             let n = usize::try_from(r).unwrap_or(0).min(chunk);
             done += n;
             if n < chunk {
@@ -161,7 +162,8 @@ impl Platform for CPlatform {
         let mut done = 0usize;
         while done < data.len() {
             let chunk = (data.len() - done).min(MAX_IO_CHUNK);
-            let r = unsafe { f(self.t.user, fd, (pos + done as u64) as f64, data[done..].as_ptr(), chunk) };
+            let at = pos.saturating_add(done as u64) as f64;
+            let r = unsafe { f(self.t.user, fd, at, data[done..].as_ptr(), chunk) };
             let n = usize::try_from(r).unwrap_or(0).min(chunk);
             done += n;
             if n < chunk {

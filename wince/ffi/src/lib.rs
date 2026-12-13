@@ -27,3 +27,5 @@ pub use cplatform::{CPlatform, WcePlatform};
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_adv;

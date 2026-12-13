@@ -30,6 +30,9 @@ pub const AUDIO_STOP_ALL: i32 = -1;
 
 /// Retries of a needed-length call whose answer keeps growing.
 pub const MAX_NEEDED_RETRIES: usize = 4;
+/// Largest answer a needed-length call may ask for. A bigger claim is treated as a host error instead of an
+/// allocation that could abort the process (registry hives, directory listings and glyphs are far smaller).
+pub const MAX_NEEDED_BYTES: usize = 256 << 20;
 /// First buffer size for needed-length string/JSON calls.
 pub const INITIAL_LIST_CAP: usize = 4096;
 pub const INITIAL_STORAGE_CAP: usize = 4096;

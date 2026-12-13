@@ -7,6 +7,8 @@ mod fonts;
 mod frames;
 mod gps;
 mod hostfs;
+#[cfg(test)]
+mod hostfs_tests;
 mod platform;
 mod report;
 mod storage;

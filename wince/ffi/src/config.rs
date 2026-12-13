@@ -6,21 +6,23 @@ use serde_json::Value;
 use wince_hle::emu::{RegSeed, RegSeedData};
 use wince_hle::Config;
 
+/// Every field may be missing or null (a `Partial<EmulatorConfig>` from JS); both mean "default".
 #[derive(Deserialize, Default)]
 #[serde(rename_all = "camelCase", default)]
 struct ConfigJson {
     screen_width: Option<u32>,
     screen_height: Option<u32>,
-    registry_seed: Vec<SeedJson>,
-    gps_ports: Vec<String>,
-    trace_api: bool,
+    registry_seed: Option<Vec<SeedJson>>,
+    gps_ports: Option<Vec<String>>,
+    trace_api: Option<bool>,
 }
 
 #[derive(Deserialize)]
 struct SeedJson {
     key: String,
+    /// Missing or null = the key's default (unnamed) value.
     #[serde(default)]
-    value: String,
+    value: Option<String>,
     #[serde(rename = "type")]
     ty: String,
     #[serde(default)]
@@ -47,11 +49,15 @@ pub fn parse_config(json: &[u8]) -> Result<Config, String> {
     if cfg.screen_width == 0 || cfg.screen_height == 0 || cfg.screen_width > 4096 || cfg.screen_height > 4096 {
         return Err(format!("config: bad screen size {}x{}", cfg.screen_width, cfg.screen_height));
     }
-    cfg.gps_ports = j.gps_ports;
-    cfg.trace_api = j.trace_api;
-    for s in j.registry_seed {
-        let data = seed_data(&s.ty, &s.data).map_err(|e| format!("config: registrySeed {}\\{}: {e}", s.key, s.value))?;
-        cfg.registry_seed.push(RegSeed { key: s.key, value: s.value, data });
+    cfg.gps_ports = j.gps_ports.unwrap_or_default();
+    cfg.trace_api = j.trace_api.unwrap_or(false);
+    for s in j.registry_seed.unwrap_or_default() {
+        let value = s.value.unwrap_or_default();
+        if s.key.is_empty() {
+            return Err(format!("config: registrySeed value {value:?} has an empty key"));
+        }
+        let data = seed_data(&s.ty, &s.data).map_err(|e| format!("config: registrySeed {}\\{value}: {e}", s.key))?;
+        cfg.registry_seed.push(RegSeed { key: s.key, value, data });
     }
     Ok(cfg)
 }

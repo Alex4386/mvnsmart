@@ -2,7 +2,7 @@
 //! the 40-byte stat struct, glyph and metrics buffers, directory-listing JSON, event JSON and the
 //! "needed-length" buffer protocol. Everything here validates external data and never panics.
 
-use crate::constants::{GLYPH_HEADER_BYTES, METRICS_WORDS, MAX_NEEDED_RETRIES, STAT_BYTES};
+use crate::constants::{GLYPH_HEADER_BYTES, MAX_NEEDED_BYTES, METRICS_WORDS, MAX_NEEDED_RETRIES, STAT_BYTES};
 use serde::{Deserialize, Serialize};
 use wince_hle::platform::{FontMetrics, Glyph, HostDirEntry, HostEvent, HostStat, ProcessState};
 use wince_hle::DirEntry;
@@ -105,26 +105,39 @@ pub fn encode_glyph(g: &Glyph) -> Vec<u8> {
 #[serde(rename_all = "camelCase")]
 struct HostListEntry {
     name: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     is_dir: bool,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     size: f64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     attributes: u32,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     ctime: f64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     mtime: f64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     atime: f64,
 }
 
-/// Parses the host's fs_list JSON `[{"name","isDir","size","attributes","ctime","mtime","atime"}]`.
+/// `null` (what JSON.stringify and serde_json write for NaN, or a host's "unknown time") reads as the default.
+fn null_default<'de, D: serde::Deserializer<'de>, T: Deserialize<'de> + Default>(d: D) -> Result<T, D::Error> {
+    Ok(Option::<T>::deserialize(d)?.unwrap_or_default())
+}
+
+/// A host entry name the guest can use as one path component: not empty, not "." / "..", and free of path
+/// separators and NUL (a name like "a/b" would otherwise alias another path inside the mount).
+fn usable_name(n: &str) -> bool {
+    !n.is_empty() && n != "." && n != ".." && !n.contains(['/', '\\', '\0'])
+}
+
+/// Parses the host's fs_list JSON `[{"name","isDir","size","attributes","ctime","mtime","atime"}]`. None if it is
+/// not a JSON array; malformed entries and entries with unusable names are skipped.
 pub fn parse_host_list(json: &[u8]) -> Option<Vec<HostDirEntry>> {
-    let v: Vec<HostListEntry> = serde_json::from_slice(json).ok()?;
+    let v: Vec<serde_json::Value> = serde_json::from_slice(json).ok()?;
     Some(
         v.into_iter()
-            .filter(|e| !e.name.is_empty() && e.name != "." && e.name != "..")
+            .filter_map(|e| serde_json::from_value::<HostListEntry>(e).ok())
+            .filter(|e| usable_name(&e.name))
             .map(|e| HostDirEntry {
                 name: e.name,
                 stat: HostStat {
@@ -212,6 +225,7 @@ pub fn event_json(ev: &HostEvent) -> String {
 
 /// Calls `f(buf)` which returns -1 (missing) or the number of bytes the full answer needs. If that exceeds the
 /// buffer, grows it and calls again (the answer may change between calls, so this retries a few times).
+/// A claim above `MAX_NEEDED_BYTES` is treated as a host error (None) rather than allocated.
 pub fn call_needed(initial_cap: usize, mut f: impl FnMut(&mut [u8]) -> i64) -> Option<Vec<u8>> {
     let mut buf = vec![0u8; initial_cap];
     for _ in 0..MAX_NEEDED_RETRIES {
@@ -219,7 +233,7 @@ pub fn call_needed(initial_cap: usize, mut f: impl FnMut(&mut [u8]) -> i64) -> O
         if r < 0 {
             return None;
         }
-        let need = usize::try_from(r).ok()?;
+        let need = usize::try_from(r).ok().filter(|n| *n <= MAX_NEEDED_BYTES)?;
         if need <= buf.len() {
             buf.truncate(need);
             return Some(buf);

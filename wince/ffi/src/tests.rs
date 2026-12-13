@@ -134,7 +134,8 @@ fn host_list_parse() {
     assert_eq!(v[1].stat.size, 5);
     assert_eq!(parse_host_list(host_list_json(&v).as_bytes()).unwrap(), v);
     assert!(parse_host_list(b"{}").is_none());
-    assert!(parse_host_list(b"[{\"isDir\":true}]").is_none());
+    // An entry without a name is skipped; the rest of the listing survives.
+    assert_eq!(parse_host_list(b"[{\"isDir\":true},{\"name\":\"x\"}]").unwrap().len(), 1);
 }
 
 #[test]

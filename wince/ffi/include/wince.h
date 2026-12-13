@@ -9,6 +9,11 @@
  * Threading: an emulator is single-threaded. Call every function for one WceEmu from one thread at a time. All
  * WcePlatform callbacks run synchronously on the thread that called into the emulator.
  *
+ * Re-entrancy: a callback may call wce_emu_* for a different emulator. For the emulator that is running the callback,
+ * every call fails as if the handle were invalid (returns 0 / WCE_INVALID / +infinity, or does nothing), except
+ * wce_emu_free, which is deferred until the running call returns. Queue input or GPS data and deliver it after the
+ * call instead.
+ *
  * Strings passed to wce_emu_* are NUL-terminated UTF-8. Strings passed to callbacks are UTF-8 (ptr, len) pairs that
  * are NOT NUL-terminated.
  *

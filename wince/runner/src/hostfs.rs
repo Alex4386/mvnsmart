@@ -36,6 +36,49 @@ fn host_attributes(m: &std::fs::Metadata) -> u32 {
     if m.permissions().readonly() { FILE_ATTRIBUTE_READONLY } else { 0 }
 }
 
+/// One path segment is safe to append to a mount root.
+fn valid_segment(seg: &str) -> bool {
+    // Win32 strips trailing dots and spaces, so a segment of only those could become "." or "..".
+    if seg.trim_end_matches(['.', ' ']).is_empty() {
+        return false;
+    }
+    if seg.chars().any(|c| matches!(c, '\\' | ':' | '\0') || (c as u32) < 0x20) {
+        return false;
+    }
+    !(cfg!(windows) && is_dos_device(seg))
+}
+
+/// "CON", "nul.txt", "COM1 ", ...: Windows opens a device for these in any directory.
+pub fn is_dos_device(seg: &str) -> bool {
+    let base = seg.split('.').next().unwrap_or("").trim_end_matches(' ').to_ascii_uppercase();
+    if DOS_DEVICE_NAMES.contains(&base.as_str()) {
+        return true;
+    }
+    let mut chars = base.chars();
+    let prefix: String = chars.by_ref().take(3).collect();
+    let rest: Vec<char> = chars.collect();
+    DOS_PORT_PREFIXES.contains(&prefix.as_str())
+        && rest.len() == 1
+        && (rest[0].is_ascii_digit() || matches!(rest[0], '\u{B9}' | '\u{B2}' | '\u{B3}'))
+}
+
+/// Same file on disk (e.g. a case-only rename on a case-insensitive host).
+fn same_file(a: &std::path::Path, b: &std::path::Path) -> bool {
+    matches!((std::fs::canonicalize(a), std::fs::canonicalize(b)), (Ok(x), Ok(y)) if x == y)
+}
+
+/// Opens `p` (file or directory) only to change its times.
+#[cfg(windows)]
+fn open_for_times(p: &std::path::Path) -> std::io::Result<File> {
+    use std::os::windows::fs::OpenOptionsExt;
+    OpenOptions::new().access_mode(FILE_WRITE_ATTRIBUTES).custom_flags(FILE_FLAG_BACKUP_SEMANTICS).open(p)
+}
+
+#[cfg(not(windows))]
+fn open_for_times(p: &std::path::Path) -> std::io::Result<File> {
+    OpenOptions::new().read(true).open(p)
+}
+
 pub fn stat_of(m: &std::fs::Metadata) -> HostStat {
     HostStat {
         is_dir: m.is_dir(),
@@ -54,7 +97,8 @@ impl HostFs {
         self.roots.len() as u32 - 1
     }
 
-    /// Host path of `rel` under mount `mount`. Rejects "..", ".", empty segments, drive letters and streams.
+    /// Host path of `rel` under mount `mount`. Rejects empty segments, segments made only of dots and spaces ("..",
+    /// ".. ", "..."), drive letters, streams, control characters and (on Windows) DOS device names.
     pub fn resolve(&self, mount: u32, rel: &str) -> Option<PathBuf> {
         let mut p = self.roots.get(mount as usize)?.clone();
         let rel = rel.trim_matches('/');
@@ -62,7 +106,7 @@ impl HostFs {
             return Some(p);
         }
         for seg in rel.split('/') {
-            if seg.is_empty() || seg == "." || seg == ".." || seg.contains(['\\', ':', '\0']) {
+            if !valid_segment(seg) {
                 return None;
             }
             p.push(seg);
@@ -168,17 +212,20 @@ impl HostFs {
         self.resolve(mount, rel).is_some_and(|p| std::fs::remove_dir(p).is_ok())
     }
 
-    /// Fails if the destination exists (MoveFile semantics).
+    /// Fails if the destination exists as a different file (MoveFile semantics); a case-only rename of the same
+    /// file on a case-insensitive host is allowed. Works for files and directories.
     pub fn rename(&self, mount: u32, from: &str, to: &str) -> bool {
-        match (self.resolve(mount, from), self.resolve(mount, to)) {
-            (Some(f), Some(t)) => f.exists() && !t.exists() && std::fs::rename(f, t).is_ok(),
-            _ => false,
+        let (Some(f), Some(t)) = (self.resolve(mount, from), self.resolve(mount, to)) else { return false };
+        if !f.exists() || (t.exists() && !same_file(&f, &t)) {
+            return false;
         }
+        std::fs::rename(f, t).is_ok()
     }
 
+    /// Works on read-only files and directories, like SetFileTime on a CE handle.
     pub fn set_times(&self, mount: u32, rel: &str, ctime: Option<f64>, atime: Option<f64>, mtime: Option<f64>) -> bool {
         let Some(p) = self.resolve(mount, rel) else { return false };
-        let Ok(f) = OpenOptions::new().write(true).open(&p) else { return false };
+        let Ok(f) = open_for_times(&p) else { return false };
         let mut t = std::fs::FileTimes::new();
         if let Some(a) = atime.and_then(from_ms) {
             t = t.set_accessed(a);

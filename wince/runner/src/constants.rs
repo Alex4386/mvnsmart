@@ -5,6 +5,18 @@ pub const FILE_ATTRIBUTE_READONLY: u32 = 0x0000_0001;
 pub const FILE_ATTRIBUTE_HIDDEN: u32 = 0x0000_0002;
 pub const FILE_ATTRIBUTE_SYSTEM: u32 = 0x0000_0004;
 
+/// winnt.h FILE_WRITE_ATTRIBUTES access right.
+#[allow(dead_code)] // used on Windows hosts only
+pub const FILE_WRITE_ATTRIBUTES: u32 = 0x0000_0100;
+/// winbase.h FILE_FLAG_BACKUP_SEMANTICS: needed to open a directory handle.
+#[allow(dead_code)] // used on Windows hosts only
+pub const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+
+/// Reserved DOS device names (any extension): opening them on a Windows host reaches a device, not a file.
+pub const DOS_DEVICE_NAMES: &[&str] = &["CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"];
+/// "COM" / "LPT" followed by one digit (0-9, or superscript 1-3) are devices too.
+pub const DOS_PORT_PREFIXES: &[&str] = &["COM", "LPT"];
+
 /// winbase.h GetTimeZoneInformation results.
 pub const TIME_ZONE_ID_INVALID: u32 = 0xFFFF_FFFF;
 pub const TIME_ZONE_ID_STANDARD: u32 = 1;
