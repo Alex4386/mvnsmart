@@ -46,6 +46,9 @@ pub const QUANTUM_INSNS: u32 = 200_000;
 pub const SLICE_INSNS_PER_MS: f64 = 1_000_000.0;
 /// Maximum nesting of call_guest frames.
 pub const MAX_CALLBACK_DEPTH: u32 = 256;
+/// Emulated time a guest callback may spend with every thread in a timed wait (the kernel clock is skipped ahead
+/// meanwhile) before the kernel declares it deadlocked rather than spinning forever with the host frozen.
+pub const CALLBACK_MAX_VIRTUAL_WAIT_MS: f64 = 60_000.0;
 /// Consecutive faults at the same address that the fault handler "resolved" before we give up.
 pub const MAX_FAULT_REPEAT: u32 = 64;
 /// Words scanned on the stack for the crash backtrace.

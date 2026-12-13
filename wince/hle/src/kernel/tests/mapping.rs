@@ -137,6 +137,33 @@ fn clean_pages_are_evicted_lru() {
 }
 
 #[test]
+fn dirty_pages_survive_eviction_and_process_exit() {
+    let mut t = setup(0.0);
+    host_thread(&mut t.emu);
+    t.emu.kernel.maps.max_resident = 2;
+    let s = store(8);
+    let h = mapping(&mut t, &s, 0, true);
+    let v = view(&mut t, h, FILE_MAP_WRITE, 0, 0);
+    let ro = view(&mut t, h, FILE_MAP_READ, 0, 0);
+    let e = &mut t.emu;
+    mem::w32(e, v + 8, 0xCAFE_F00D);
+    // Touch every other page twice so page 0 is the least recently used and gets evicted.
+    for _ in 0..2 {
+        for p in 1..8 {
+            mem::r8(e, v + p * PAGE);
+        }
+    }
+    assert_eq!(cpu::pte(e, v) & PTE_PRESENT, 0, "page 0 was evicted");
+    assert_eq!(&s.borrow().data[8..12], &0xCAFE_F00Du32.to_le_bytes(), "written back before eviction");
+    // Paged in again from the backing store, through the read-only alias too.
+    assert_eq!(mem::r32(e, ro + 8), 0xCAFE_F00D);
+    assert_eq!(mem::r32(e, v + 8), 0xCAFE_F00D);
+    mem::w8(e, v + 7 * PAGE, 0x99);
+    kernel::exit_process(e, 0);
+    assert_eq!(s.borrow().data[7 * PAGE as usize], 0x99, "flushed at process exit");
+}
+
+#[test]
 fn anonymous_named_mappings() {
     let mut t = setup(0.0);
     host_thread(&mut t.emu);

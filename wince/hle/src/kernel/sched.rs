@@ -157,6 +157,8 @@ fn run_thread(emu: &mut Emu, tid: ThreadId) {
 
 fn run_loop(emu: &mut Emu, mode: Mode) -> LoopEnd {
     let start_insns = cpu::insn_count(emu);
+    // Kernel-clock time skipped forward in this callback because nothing was runnable.
+    let mut advanced_ms = 0.0f64;
     loop {
         if emu.kernel.sched.exited {
             return LoopEnd::Exited;
@@ -179,10 +181,25 @@ fn run_loop(emu: &mut Emu, mode: Mode) -> LoopEnd {
                 }
                 Mode::Callback { level } => match earliest_deadline(emu) {
                     Some(d) => {
-                        // Nothing can run until a timeout: advance the kernel clock to it.
+                        // Nothing can run until a timeout: advance the kernel clock to it. The host cannot step while
+                        // a callback is on the Rust stack, so a callback that keeps waiting this way (e.g. for input
+                        // while other threads poll with Sleep) would never return: give up after a bound.
                         let n = now(emu);
                         if d > n {
                             emu.kernel.sched.skew_ms += d - n;
+                            advanced_ms += d - n;
+                        }
+                        if advanced_ms > CALLBACK_MAX_VIRTUAL_WAIT_MS {
+                            let owner = emu.kernel.sched.cg_owner[level as usize - 1];
+                            super::crash(
+                                emu,
+                                &format!(
+                                    "deadlock: thread 0x{owner:08x} runs a guest callback (nesting depth {level}) during \
+                                     which every thread sat in timed waits for over {} s of emulated time",
+                                    CALLBACK_MAX_VIRTUAL_WAIT_MS / 1000.0
+                                ),
+                            );
+                            return LoopEnd::Exited;
                         }
                     }
                     None => {
@@ -279,12 +296,18 @@ pub fn call_guest(emu: &mut Emu, addr: u32, args: &[u32]) -> u32 {
     }
     threads::switch_to(emu, tid);
     let saved = cpu::regs17(emu);
+    // A fault the calling HLE code already caused must survive the nested API calls (each of which resets
+    // pending_fault), so the trap handler still reports it when the outer API returns.
+    let outer_fault = emu.kernel.pending_fault.take();
     let extra = args.len().saturating_sub(4) as u32;
     let sp = (saved[13].wrapping_sub(4 * extra)) & !7;
     for (i, a) in args.iter().skip(4).enumerate() {
         crate::mem::w32(emu, sp + 4 * i as u32, *a);
     }
-    emu.kernel.pending_fault = None;
+    if let Some(a) = emu.kernel.pending_fault.take() {
+        super::crash(emu, &format!("stack overflow passing arguments to guest callback 0x{addr:08x} (at 0x{a:08x})"));
+        return 0;
+    }
     for i in 0..4 {
         cpu::set_reg(emu, i, args.get(i).copied().unwrap_or(0));
     }
@@ -314,10 +337,15 @@ pub fn call_guest(emu: &mut Emu, addr: u32, args: &[u32]) -> u32 {
         }
         None => false,
     };
+    if outer_fault.is_some() && emu.kernel.pending_fault.is_none() {
+        emu.kernel.pending_fault = outer_fault;
+    }
     if end == LoopEnd::Done && alive && !emu.kernel.sched.exited {
         threads::switch_to(emu, tid);
+        // Restore every register, R0 included: the thread may be a never-run thread whose R0 is its start argument
+        // (DllMain run by the loader before the main thread starts), or a thread parked on an API thunk whose R0 is
+        // an argument the API reads again on retry. Inside an API, the API's own result replaces R0 anyway.
         cpu::set_regs17(emu, &saved);
-        cpu::set_reg(emu, 0, r0);
         return r0;
     }
     0

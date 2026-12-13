@@ -105,11 +105,17 @@ fn dispatch_api(emu: &mut Emu, tid: ThreadId, pc: u32) {
     if emu.kernel.sched.exited {
         return;
     }
-    if let Some(a) = emu.kernel.pending_fault.take() {
-        super::crash(emu, &format!("access violation in {}!{} at 0x{a:08x}", def.dll, def.name));
+    if !super::threads::is_alive(emu, tid) {
+        // The thread ended during the call (ExitThread, or a guest callback that exited it). Its stack is gone, so
+        // a fault on it while the API unwound is moot.
+        if let Some(a) = emu.kernel.pending_fault.take() {
+            let msg = format!("{}!{} touched 0x{a:08x} after its thread ended", def.dll, def.name);
+            emu.log(LogLevel::Debug, "kernel", &msg);
+        }
         return;
     }
-    if !super::threads::is_alive(emu, tid) {
+    if let Some(a) = emu.kernel.pending_fault.take() {
+        super::crash(emu, &format!("access violation in {}!{} at 0x{a:08x}", def.dll, def.name));
         return;
     }
     super::threads::switch_to(emu, tid);

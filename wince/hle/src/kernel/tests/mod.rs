@@ -2,6 +2,7 @@
 
 mod util;
 
+mod audit;
 mod mapping;
 mod memory;
 mod sched;
