@@ -42,7 +42,7 @@ export const DEFAULT_SETTINGS: ShellSettings = {
   gpsPorts: [],
   registrySeedText: '[]',
   traceApi: false,
-  zoom: '2',
+  zoom: 'fit',
   gpsMode: 'off',
   simLat: SEOUL_CITY_HALL.lat,
   simLon: SEOUL_CITY_HALL.lon,

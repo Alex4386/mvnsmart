@@ -12,6 +12,7 @@ export class EmulatorClient {
   private nextReqId = 1;
   private pending = new Map<number, { resolve: (e: DirEntry[]) => void; reject: (err: Error) => void }>();
   private terminated = false;
+  private wasmUrl = '';
 
   constructor(factory: WorkerFactory, private readonly listener: ClientListener) {
     this.worker = factory();
@@ -34,6 +35,7 @@ export class EmulatorClient {
    * Returns true if the canvas was transferred.
    */
   init(config: EmulatorConfig, canvas: HTMLCanvasElement | null, wasmUrl: string): boolean {
+    this.wasmUrl = wasmUrl;
     let offscreen: OffscreenCanvas | undefined;
     if (canvas && typeof canvas.transferControlToOffscreen === 'function') {
       canvas.width = config.screenWidth;

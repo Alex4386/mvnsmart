@@ -3,7 +3,7 @@ import { BaseLayer, type BlobReader } from './base-layer';
 import { OPEN_CREATE, OPEN_TRUNCATE, OPEN_WRITE, OVERLAY_MIN_EXTENT } from './constants';
 import { MountRegistry } from './mounts';
 import { MountFs } from './overlay-fs';
-import { MemSyncHandle, OverlayStore } from './overlay-store';
+import { MemSyncHandle, OverlayStore, type OverlayEntry } from './overlay-store';
 
 const enc = new TextEncoder();
 const dec = new TextDecoder();
@@ -15,7 +15,7 @@ function fakeFiles(files: Record<string, string | Uint8Array>) {
   let reads = 0;
   const list = Object.entries(files).map(([path, content]) => {
     const data = typeof content === 'string' ? enc.encode(content) : content;
-    const file = new File([data], path.split('/').pop()!, { lastModified: T0 });
+    const file = new File([data as Uint8Array<ArrayBuffer>], path.split('/').pop()!, { lastModified: T0 });
     bytes.set(file, data);
     return { path, file };
   });
@@ -191,7 +191,7 @@ describe('overlay store extents', () => {
   it('grows files by relocating, reuses and coalesces freed space', () => {
     const store = new OverlayStore(new MemSyncHandle(), new MemSyncHandle());
     const mk = (path: string) => {
-      const e = { path, kind: 'file' as const, size: 0, ctime: 0, mtime: 0, atime: 0 };
+      const e: OverlayEntry = { path, kind: 'file', size: 0, ctime: 0, mtime: 0, atime: 0 };
       store.set(e);
       return e;
     };
