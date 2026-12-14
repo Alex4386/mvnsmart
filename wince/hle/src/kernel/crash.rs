@@ -54,6 +54,7 @@ pub fn crash(emu: &mut Emu, reason: &str) {
         emu.log(LogLevel::Error, "kernel", &format!("crash after exit: {reason}"));
         return;
     }
+    let reason = &with_missing_dlls(emu, reason);
     let regs = cpu::regs17(emu);
     let bt = backtrace(emu);
     let tid = emu.kernel.threads.cur.unwrap_or(0);
@@ -67,6 +68,15 @@ pub fn crash(emu: &mut Emu, reason: &str) {
     }
     emu.plat.emit(HostEvent::Crash { reason: reason.to_string(), pc: regs[15], regs, backtrace: bt });
     exit_process(emu, 0xC000_0005);
+}
+
+/// A crash after imports were bound to stubs is most likely their doing: say which DLLs were missing.
+fn with_missing_dlls(emu: &Emu, reason: &str) -> String {
+    let missing = emu.loader.missing_dlls();
+    if missing.is_empty() {
+        return reason.to_string();
+    }
+    format!("{reason} (missing DLL: {}; calls into it return 0)", missing.join(", "))
 }
 
 pub fn exit_process(emu: &mut Emu, code: u32) {

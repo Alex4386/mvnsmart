@@ -30,6 +30,15 @@ pub struct LoaderState {
     seq: u32,
     /// Names of the plugin-form Config::host_dlls, in order (their pseudo-modules follow the HLE DLLs' handles).
     pub(crate) host_dlls: Vec<&'static str>,
+    /// DLLs an image imports that could not be found (lower case, in order): their imports are bound to stubs that
+    /// return 0, so a crash report names them.
+    pub(crate) missing_dlls: Vec<String>,
+}
+
+impl LoaderState {
+    pub fn missing_dlls(&self) -> &[String] {
+        &self.missing_dlls
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]

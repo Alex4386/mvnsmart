@@ -8,7 +8,7 @@ import { toast } from 'sonner';
 import { collectFromArchive, collectFromUrl, isArchiveFile } from '../archive';
 import { LOG_SOURCE_SHELL } from '../constants';
 import type { ShellController } from '../controller';
-import { collectFromDrop, collectFromFileList, hasDirectoryPicker, pickFolderWithPicker, type CollectedFolder } from '../mount';
+import { collectFromDrop, collectFromFileList, hasFolderInput, pickFolderWithPicker, type CollectedFolder } from '../mount';
 import { findProfileFile, readMountText } from '../profile-file';
 import { parseProfileFile, type DeviceProfile } from '../profiles';
 
@@ -16,7 +16,7 @@ import { parseProfileFile, type DeviceProfile } from '../profiles';
 export const ARCHIVE_ACCEPT = '.zip,.7z,.tar,application/zip,application/x-7z-compressed,application/x-tar';
 
 export interface MountActions {
-  /** A folder: picker where available, else the webkitdirectory input. */
+  /** A folder: the webkitdirectory input where available (it lists every file), else the directory picker. */
   pickFolder: () => void;
   pickArchive: () => void;
   /** Mounts an archive URL; at a given CE path (a profile mount) or where mountFolder picks. */
@@ -106,7 +106,7 @@ export function useMount(ctrl: ShellController, onProfileFound?: (found: FoundPr
   );
 
   const pickFolder = useCallback(() => {
-    if (!hasDirectoryPicker()) {
+    if (hasFolderInput()) {
       folderInput.current?.click();
       return;
     }

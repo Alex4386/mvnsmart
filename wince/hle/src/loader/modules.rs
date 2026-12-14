@@ -397,6 +397,9 @@ pub fn bind_imports(emu: &mut Emu, base: u32, ctx: &mut LoadCtx) {
             }
             Err(e) => {
                 emu.log(LogLevel::Error, LOG_SRC, &format!("{mname}: cannot load {}: {}; its imports are bound to stubs", imp.dll, e.msg));
+                if !emu.loader.missing_dlls.contains(&dll_lc) {
+                    emu.loader.missing_dlls.push(dll_lc.clone());
+                }
                 None
             }
         };

@@ -77,9 +77,13 @@ fn release_empty(emu: &mut Emu, heap: u32) {
     }
 }
 
+/// Freed memory reads as zero again, like the fresh pages a heap starts with. The contents of a new block are
+/// undefined, but programs that leave a field uninitialized were tested on devices where it happened to be zero;
+/// another object's leftovers there turn the latent bug into a crash (a stale count and pointer, for example).
 pub fn free(emu: &mut Emu, heap: u32, ptr: u32) -> bool {
     match emu.kernel.heaps.heaps.get_mut(&heap).and_then(|h| h.free(ptr)) {
-        Some(_) => {
+        Some(block) => {
+            vm::zero_range(emu, ptr, block);
             release_empty(emu, heap);
             true
         }
@@ -103,6 +107,10 @@ pub fn realloc(emu: &mut Emu, heap: u32, ptr: u32, size: u32, may_move: bool, ze
     if in_place {
         if zero && size > old {
             vm::zero_range(emu, ptr + old, size - old);
+        }
+        if size < old {
+            // The tail goes back to the free list: keep free memory zero (see `free`).
+            vm::zero_range(emu, ptr + size, old - size);
         }
         return ptr;
     }

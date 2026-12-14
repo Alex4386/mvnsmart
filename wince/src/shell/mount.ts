@@ -1,6 +1,10 @@
 /**
- * Collects a host folder as File objects for a MountSpec: showDirectoryPicker, <input webkitdirectory> or drag & drop.
+ * Collects a host folder as File objects for a MountSpec: <input webkitdirectory>, showDirectoryPicker or drag & drop.
  * Main thread only.
+ *
+ * The File System Access API is the last resort: Chromium runs every file met while iterating a picked directory
+ * through its sensitive-entry check and silently leaves out what fails it, which drops the .dll files of a program
+ * folder. A folder upload (webkitdirectory) and the drag & drop Entries API list every file.
  */
 import type { MountFile } from '../shared/protocol';
 import { dirsFromFiles, stripTopFolder, topFolder } from './mount-paths';
@@ -31,6 +35,11 @@ const PROGRESS_EVERY = 25;
 
 export function hasDirectoryPicker(): boolean {
   return typeof (globalThis as PickerWindow).showDirectoryPicker === 'function';
+}
+
+/** Whether <input type=file webkitdirectory> can pick a whole folder here. */
+export function hasFolderInput(): boolean {
+  return typeof HTMLInputElement !== 'undefined' && 'webkitdirectory' in HTMLInputElement.prototype && !isAppleMobile();
 }
 
 async function walkHandle(dir: FsDirHandle, onProgress: ProgressFn): Promise<CollectedFolder> {
@@ -131,17 +140,24 @@ export function collectFromDrop(dt: DataTransfer, onProgress: ProgressFn): Promi
     const folders: CollectedFolder[] = [];
     const files: File[] = [];
     for (let i = 0; i < items.length; i++) {
+      // Entries first: they list every file (see the top of this file); handles only where entries are missing.
+      const entry = entries[i];
+      if (entry?.isDirectory) {
+        folders.push(await walkEntry(entry as FileSystemDirectoryEntry, onProgress));
+        continue;
+      }
+      if (entry?.isFile) {
+        files.push(await entryFile(entry as FileSystemFileEntry));
+        continue;
+      }
       const hp = handlePromises[i];
       const handle = hp ? await hp.catch(() => null) : null;
       if (handle) {
         if (handle.kind === 'directory') folders.push(await walkHandle(handle, onProgress));
         else files.push(await handle.getFile());
-        continue;
+      } else if (plain[i]) {
+        files.push(plain[i]!);
       }
-      const entry = entries[i];
-      if (entry?.isDirectory) folders.push(await walkEntry(entry as FileSystemDirectoryEntry, onProgress));
-      else if (entry?.isFile) files.push(await entryFile(entry as FileSystemFileEntry));
-      else if (plain[i]) files.push(plain[i]!);
     }
     return { folders, files };
   })();
@@ -156,6 +172,5 @@ function isAppleMobile(): boolean {
 
 /** Whether a whole folder can be chosen here (otherwise archives are the way to bring files in). */
 export function canPickFolder(): boolean {
-  if (hasDirectoryPicker()) return true;
-  return typeof HTMLInputElement !== 'undefined' && 'webkitdirectory' in HTMLInputElement.prototype && !isAppleMobile();
+  return hasFolderInput() || hasDirectoryPicker();
 }

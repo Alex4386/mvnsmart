@@ -287,6 +287,18 @@ fn guest_null_read_crashes() {
 }
 
 #[test]
+fn crash_names_the_dlls_whose_imports_are_stubs() {
+    let mut t = setup(0.0);
+    t.emu.loader.missing_dlls = vec!["mfcce400.dll".into(), "olece400.dll".into()];
+    let code = Asm::new(CODE_BASE).mov_imm(1, 0).ldr(0, 1, 0).bx_lr().install(&mut t.emu);
+    kernel::create_thread(&mut t.emu, code, &[], 0, false);
+    run_until_exit(&mut t.emu, 10);
+    let r = crash_reason(&t.log).unwrap();
+    assert!(r.starts_with("access violation reading 0x00000000"), "{r}");
+    assert!(r.ends_with("(missing DLL: mfcce400.dll, olece400.dll; calls into it return 0)"), "{r}");
+}
+
+#[test]
 fn kdata_holds_current_thread_id() {
     let mut t = setup(0.0);
     let code = Asm::new(CODE_BASE).li(1, KDATA_TID).ldr(0, 1, 0).bx_lr().install(&mut t.emu);
