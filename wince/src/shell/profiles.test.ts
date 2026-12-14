@@ -45,12 +45,15 @@ describe('device profiles', () => {
   });
 
   it('round-trips through the settings', () => {
-    const s = { ...DEFAULT_SETTINGS, resolution: 'wqvga', gpsApi: true, gpsOutputs: [{ device: 'GPD0:', protocol: 'ubx' as const }] };
+    const s = { ...DEFAULT_SETTINGS, resolution: 'wqvga', gpsApi: true, oemInfo: 'Model X', gpsOutputs: [{ device: 'GPD0:', protocol: 'ubx' as const }] };
     const p = profileFromSettings(s, { name: 'X', mounts: [{ cePath: '\\Storage Card' }], autorun: { exe: '\\a.exe', args: '-v' } });
     const again = parseProfile(JSON.stringify(p));
     expect(again.ok && again.profile).toEqual(p);
     const back = { ...DEFAULT_SETTINGS, ...settingsFromProfile(p) };
     expect(toEmulatorConfig(back)).toEqual(toEmulatorConfig(s));
+    expect(toEmulatorConfig(s).oemInfo).toBe('Model X');
+    expect(toEmulatorConfig(DEFAULT_SETTINGS).oemInfo).toBeUndefined();
+    expect(parseProfile('{"oemInfo":3}').ok).toBe(false);
   });
 
   it('resets device fields a profile leaves out, keeps the GPS setup, and maps odd sizes to custom', () => {

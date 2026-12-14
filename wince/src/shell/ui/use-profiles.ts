@@ -8,7 +8,7 @@ import type { ShellController } from '../controller';
 import type { CollectedFolder } from '../mount';
 import { downloadText } from '../profile-file';
 import { pluginCount } from '../host-dlls';
-import { parseProfileFile, profileFileName, profileToText, type DeviceProfile, type SavedProfile } from '../profiles';
+import { parseProfileFile, parseProfileText, profileFileName, profileToText, type DeviceProfile, type SavedProfile } from '../profiles';
 import type { FoundProfile, MountActions } from './use-mount';
 
 /** Extensions offered by the profile import picker. */
@@ -22,6 +22,8 @@ export interface ProfileActions {
   pickImport: () => void;
   importInput: React.RefObject<HTMLInputElement | null>;
   onImportInput: (files: FileList | null) => void;
+  /** Imports a pasted profile (JSON or script); resolves to an error message, or null when it was saved. */
+  importText: (text: string) => Promise<string | null>;
   exportProfile: (profile: DeviceProfile) => void;
   /** Called by useMount when a mounted folder holds a profile. */
   onFound: (found: FoundProfile) => void;
@@ -69,6 +71,17 @@ export function useProfiles(ctrl: ShellController, mount: MountActions): Profile
     [ctrl, applySaved],
   );
 
+  const importText = useCallback(
+    async (text: string) => {
+      const r = await parseProfileText(text);
+      if (!r.ok) return r.error;
+      const saved = ctrl.saveProfile(r.profile.name ?? 'Pasted profile', r.profile);
+      toast.success(`Imported "${saved.name}"`, { action: { label: 'Apply', onClick: () => applySaved(saved) } });
+      return null;
+    },
+    [ctrl, applySaved],
+  );
+
   const exportProfile = useCallback((profile: DeviceProfile) => {
     downloadText(profileFileName(profile.name), profileToText(profile));
   }, []);
@@ -106,6 +119,7 @@ export function useProfiles(ctrl: ShellController, mount: MountActions): Profile
     pickImport: () => importInput.current?.click(),
     importInput,
     onImportInput,
+    importText,
     exportProfile,
     onFound,
   };

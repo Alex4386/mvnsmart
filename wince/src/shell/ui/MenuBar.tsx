@@ -22,6 +22,7 @@ import {
   Square,
   SquareTerminal,
   UserRoundX,
+  ClipboardPaste,
 } from 'lucide-react';
 import { Badge } from '@/components/reui/badge';
 import { Button } from '@/components/ui/button';
@@ -75,6 +76,7 @@ interface Props {
   onPrompt: (kind: 'run' | 'url') => void;
   onSaveProfile: (mode: 'save' | 'export') => void;
   onManageProfiles: () => void;
+  onPasteProfile: () => void;
 }
 
 function PhaseBadge({ s }: { s: ShellState }) {
@@ -190,6 +192,9 @@ export function MenuBar(p: Props) {
             <MenubarSeparator />
             <MenubarItem onSelect={profiles.pickImport}>
               <FileUp /> Import from file…
+            </MenubarItem>
+            <MenubarItem onSelect={p.onPasteProfile}>
+              <ClipboardPaste /> Import from text…
             </MenubarItem>
             <MenubarItem onSelect={() => p.onSaveProfile('export')}>
               <Download /> Export current…

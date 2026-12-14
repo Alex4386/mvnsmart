@@ -53,6 +53,8 @@ export interface DeviceProfile {
   hostDlls?: HostDllSpec[];
   /** Binary patches of module images (patches.ts). */
   patches?: BinaryPatch[];
+  /** SPI_GETOEMINFO string (device model). */
+  oemInfo?: string;
   /** Profile script source (its hostDlls run in the worker). */
   script?: string;
   mounts?: ProfileMount[];
@@ -154,6 +156,11 @@ export function parseProfile(text: string): ProfileParse {
     if (v.patches.length) p.patches = v.patches;
   }
 
+  if (raw.oemInfo != null) {
+    if (typeof raw.oemInfo !== 'string') return { ok: false, error: '"oemInfo" must be a string' };
+    if (raw.oemInfo.trim()) p.oemInfo = raw.oemInfo;
+  }
+
   if (raw.script != null) {
     if (typeof raw.script !== 'string') return { ok: false, error: '"script" must be the source of a profile script' };
     if (raw.script.trim()) p.script = raw.script;
@@ -211,6 +218,21 @@ export async function parseProfileScript(source: string): Promise<ProfileParse> 
   return r;
 }
 
+/** Parses pasted profile text: JSON when it is a JSON object, otherwise a profile script. */
+export function parseProfileText(text: string): Promise<ProfileParse> {
+  const t = text.trim();
+  if (!t) return Promise.resolve({ ok: false, error: 'Nothing to import' });
+  if (t.startsWith('{')) {
+    try {
+      JSON.parse(t);
+      return Promise.resolve(parseProfile(t));
+    } catch {
+      // Not JSON: an object literal or other script.
+    }
+  }
+  return parseProfileScript(t);
+}
+
 /** Parses a profile file by its name: a script (.js/.mjs) or JSON. */
 export function parseProfileFile(name: string, text: string): Promise<ProfileParse> {
   return /\.m?js$/i.test(name) ? parseProfileScript(text) : Promise.resolve(parseProfile(text));
@@ -232,6 +254,7 @@ export function profileFromSettings(s: ShellSettings, extra: { name?: string; mo
   if (dlls.ok && dlls.dlls.length) p.hostDlls = dlls.dlls;
   const patches = validatePatches(s.patchesText);
   if (patches.ok && patches.patches.length) p.patches = patches.patches;
+  if (s.oemInfo.trim()) p.oemInfo = s.oemInfo;
   if (s.profileScript.trim()) p.script = s.profileScript;
   if (extra.mounts?.length) p.mounts = extra.mounts;
   if (extra.autorun) p.autorun = extra.autorun;
@@ -256,6 +279,7 @@ export function settingsFromProfile(p: DeviceProfile): Partial<ShellSettings> {
   if (p.gpsApi !== undefined) out.gpsApi = p.gpsApi;
   out.hostDllsText = hostDllsToText(p.hostDlls ?? []);
   out.patchesText = patchesToText(p.patches ?? []);
+  out.oemInfo = p.oemInfo ?? '';
   out.profileScript = p.script ?? '';
   if (p.traceApi !== undefined) out.traceApi = p.traceApi;
   return out;

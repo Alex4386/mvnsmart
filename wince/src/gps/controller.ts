@@ -1,13 +1,22 @@
 /**
- * Chooses the GPS source (browser, simulator or off) and hands this second's fix to a sink once per second (the shell
+ * Chooses the GPS source (browser, another device over WebRTC, simulator or off) and hands this second's fix to a sink once per second (the shell
  * sends it to the worker as { type: 'gpsFix' }; the HLE encodes it as NMEA, SiRF or UBX per output). Main thread only.
  */
 import type { GpsFix } from '../shared/protocol';
 import { GPS_INTERVAL_MS } from './constants';
 import { GeolocationSource, type GeoPermission } from './geolocation';
+import { RemoteGpsReceiver, type RemoteState } from './remote';
 import { GpsSimulator, type SimulatorSnapshot } from './simulator';
 
-export type GpsMode = 'off' | 'browser' | 'sim';
+export type GpsMode = 'off' | 'browser' | 'remote' | 'sim';
+
+export interface RemoteStatus {
+  state: RemoteState;
+  /** The offer code while waiting for the other device (the sender link carries it). */
+  offerCode: string | null;
+  /** Why the link failed or closed, or the sender's reason for having no fix. */
+  detail: string | null;
+}
 
 /** A browser fix older than this is no longer reported as valid. */
 export const BROWSER_FIX_STALE_MS = 30_000;
@@ -20,14 +29,18 @@ export interface GpsStatus {
   error: string | null;
   sentCount: number;
   sim: SimulatorSnapshot;
+  remote: RemoteStatus;
 }
 
 export class GpsController {
   readonly sim = new GpsSimulator();
   private mode: GpsMode = 'off';
   private geo: GeolocationSource | null = null;
+  /** Last fix from the browser or the remote device, and when it came. */
   private browserFix: GpsFix | null = null;
   private browserFixAt = 0;
+  private receiver: RemoteGpsReceiver | null = null;
+  private remote: RemoteStatus = { state: 'idle', offerCode: null, detail: null };
   private permission: GeoPermission = 'unknown';
   private error: string | null = null;
   private lastFix: GpsFix | null = null;
@@ -71,8 +84,9 @@ export class GpsController {
     } else {
       this.geo?.stop();
       this.geo = null;
-      this.browserFix = null;
     }
+    if (mode !== 'remote') this.remoteStop();
+    this.browserFix = null;
     if (mode === 'off') {
       this.stopTimer();
       this.lastFix = null;
@@ -81,6 +95,55 @@ export class GpsController {
       this.tick();
     }
     this.emit();
+  }
+
+  /** Remote mode: starts a new link and resolves to its offer code (for the sender link). */
+  async remoteOffer(): Promise<string> {
+    if (this.mode !== 'remote') throw new Error('Choose the Remote GPS source first');
+    this.receiver?.close();
+    const r = new RemoteGpsReceiver({
+      onState: (state, detail) => {
+        if (r !== this.receiver) return;
+        this.remote = { ...this.remote, state, detail: detail ?? null, offerCode: state === 'connected' ? null : this.remote.offerCode };
+        this.emit();
+      },
+      onFix: (f) => {
+        if (r !== this.receiver) return;
+        this.browserFix = f;
+        this.browserFixAt = Date.now();
+        if (this.remote.detail) this.remote = { ...this.remote, detail: null };
+        this.emit();
+      },
+      onNoFix: (reason) => {
+        if (r !== this.receiver) return;
+        this.remote = { ...this.remote, detail: reason || 'The other device has no position yet' };
+        this.emit();
+      },
+    });
+    this.receiver = r;
+    this.browserFix = null;
+    this.remote = { state: 'preparing', offerCode: null, detail: null };
+    this.emit();
+    const code = await r.createOffer();
+    if (r === this.receiver) {
+      this.remote = { ...this.remote, offerCode: code };
+      this.emit();
+    }
+    return code;
+  }
+
+  /** Remote mode: completes the link with the sender's answer code (throws a readable error). */
+  async remoteAnswer(code: string): Promise<void> {
+    if (!this.receiver) throw new Error('Create a connection link first');
+    await this.receiver.acceptAnswer(code);
+  }
+
+  /** Drops the remote link. */
+  remoteStop(): void {
+    const r = this.receiver;
+    this.receiver = null;
+    r?.close();
+    this.remote = { state: 'idle', offerCode: null, detail: null };
   }
 
   /** Asks for location access again (call from a click or tap: Safari prompts only then). */
@@ -121,6 +184,7 @@ export class GpsController {
       error: this.error,
       sentCount: this.sentCount,
       sim: this.sim.snapshot(),
+      remote: this.remote,
     };
   }
 
@@ -128,6 +192,7 @@ export class GpsController {
     this.stopTimer();
     this.geo?.stop();
     this.geo = null;
+    this.remoteStop();
     this.listeners.clear();
   }
 
@@ -145,7 +210,7 @@ export class GpsController {
     let fix: GpsFix | null = null;
     if (this.mode === 'sim') {
       fix = this.sim.fix(now);
-    } else if (this.mode === 'browser') {
+    } else if (this.mode === 'browser' || this.mode === 'remote') {
       // A receiver keeps reporting its last solution with the current time; drop it once it is stale.
       if (this.browserFix && now - this.browserFixAt < BROWSER_FIX_STALE_MS) fix = { ...this.browserFix, time: now };
     } else {

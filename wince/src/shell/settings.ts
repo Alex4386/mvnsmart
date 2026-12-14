@@ -37,6 +37,8 @@ export interface ShellSettings {
   profileScript: string;
   /** Raw JSON text of a BinaryPatch[] (kept as typed so invalid drafts are not lost). */
   patchesText: string;
+  /** SPI_GETOEMINFO string; "" = the emulator's default. */
+  oemInfo: string;
   traceApi: boolean;
   zoom: ZoomOption;
   gpsMode: GpsMode;
@@ -62,6 +64,7 @@ export const DEFAULT_SETTINGS: ShellSettings = {
   hostDllsText: '[]',
   profileScript: '',
   patchesText: '[]',
+  oemInfo: '',
   traceApi: false,
   zoom: 'fit',
   gpsMode: 'off',
@@ -190,6 +193,7 @@ export function toEmulatorConfig(s: ShellSettings): EmulatorConfig {
     ...(dlls.ok && dlls.dlls.length ? { hostDlls: dlls.dlls } : {}),
     ...(s.profileScript.trim() ? { profileScript: s.profileScript } : {}),
     ...(patches.ok && patches.patches.length ? { patches: patches.patches } : {}),
+    ...(s.oemInfo.trim() ? { oemInfo: s.oemInfo.trim() } : {}),
   };
 }
 
@@ -213,7 +217,7 @@ export function sanitizeSettings(raw: unknown): ShellSettings {
     out.gpsOutputs = sanitizeGpsOutputs(o.gpsPorts.map((device) => ({ device, protocol: 'nmea' })));
   }
   if (!ZOOM_OPTIONS.includes(out.zoom)) out.zoom = DEFAULT_SETTINGS.zoom;
-  if (!['off', 'browser', 'sim'].includes(out.gpsMode)) out.gpsMode = DEFAULT_SETTINGS.gpsMode;
+  if (!['off', 'browser', 'remote', 'sim'].includes(out.gpsMode)) out.gpsMode = DEFAULT_SETTINGS.gpsMode;
   if (out.resolution !== RESOLUTION_CUSTOM && !RESOLUTION_PRESETS.some((p) => p.id === out.resolution)) {
     out.resolution = DEFAULT_SETTINGS.resolution;
   }

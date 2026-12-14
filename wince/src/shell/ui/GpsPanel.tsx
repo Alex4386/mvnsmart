@@ -1,4 +1,4 @@
-/** GPS: source selection (browser / simulator / off), simulator controls and the live fix and NMEA. */
+/** GPS: source selection (browser / remote device / simulator / off), simulator controls and the live fix and NMEA. */
 import { MapPin, Pause, Play, RotateCcw } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { Badge } from '@/components/reui/badge';
@@ -13,10 +13,12 @@ import type { GpsMode, GpsStatus } from '../../gps/controller';
 import { parseWaypoints } from '../../gps/geo';
 import type { ShellController } from '../controller';
 import { useGpsStatus, useShell } from './hooks';
+import { RemoteGpsSection } from './RemoteGpsSection';
 
 const MODES: Array<{ id: GpsMode; label: string }> = [
   { id: 'off', label: 'Off' },
   { id: 'browser', label: 'Browser' },
+  { id: 'remote', label: 'Remote' },
   { id: 'sim', label: 'Simulator' },
 ];
 
@@ -36,7 +38,7 @@ export function gpsBadge(s: GpsStatus): { variant: 'secondary' | 'destructive-li
   if (s.mode === 'off') return { variant: 'secondary', text: 'GPS off' };
   if (s.error && !s.fix) return { variant: 'destructive-light', text: 'GPS error' };
   if (!s.fix) return { variant: 'warning-light', text: 'GPS searching' };
-  return { variant: 'success-light', text: s.mode === 'sim' ? 'GPS sim' : 'GPS fix' };
+  return { variant: 'success-light', text: s.mode === 'sim' ? 'GPS sim' : s.mode === 'remote' ? 'GPS remote' : 'GPS fix' };
 }
 
 export function GpsPanel({ ctrl }: { ctrl: ShellController }) {
@@ -83,6 +85,8 @@ export function GpsPanel({ ctrl }: { ctrl: ShellController }) {
         <span className="flex-1" />
         <Badge variant={badge.variant}>{badge.text}</Badge>
       </div>
+
+      {settings.gpsMode === 'remote' && <RemoteGpsSection ctrl={ctrl} st={st} />}
 
       <section aria-label="Current fix" className="rounded-lg border p-3 font-mono text-xs">
         {st.mode === 'off' && <p className="text-muted-foreground">GPS is off; the COM port delivers no data.</p>}

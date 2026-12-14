@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { HostDllSet, type GuestAccess } from '../host/host-dlls';
-import { parseProfile, parseProfileFile, parseProfileScript, profileFromSettings, settingsFromProfile } from './profiles';
+import { parseProfile, parseProfileFile, parseProfileScript, parseProfileText, profileFromSettings, settingsFromProfile } from './profiles';
 import { DEFAULT_SETTINGS, toEmulatorConfig } from './settings';
 
 const SCRIPT = `
@@ -50,6 +50,15 @@ describe('profile scripts', () => {
     expect((await parseProfileScript('throw new Error("boom")')).ok).toBe(false);
     expect((await parseProfileScript('export default { screenWidth: 1 }')).ok).toBe(false);
     expect((await parseProfileFile('p.json', '{"screenWidth":320,"screenHeight":240}')).ok).toBe(true);
+  });
+
+  it('reads pasted text as JSON or as a script', async () => {
+    const j = await parseProfileText('  {"name":"J","screenWidth":320,"screenHeight":240}');
+    expect(j.ok && [j.profile.name, j.profile.script]).toEqual(['J', undefined]);
+    const js = await parseProfileText('export default { name: "S", screenWidth: 480, screenHeight: 272 };');
+    expect(js.ok && [js.profile.name, js.profile.screenHeight, typeof js.profile.script]).toEqual(['S', 272, 'string']);
+    expect((await parseProfileText('   ')).ok).toBe(false);
+    expect((await parseProfileText('{ not json')).ok).toBe(false);
   });
 
   it('gives the worker real functions with module state', async () => {

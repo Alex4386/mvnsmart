@@ -17,6 +17,7 @@ import { useShell } from './ui/hooks';
 import { LogPanel } from './ui/LogPanel';
 import { FULLSCREEN_SHORTCUT, MenuBar, PANELS, type PanelTab } from './ui/MenuBar';
 import { ProfilesDialog, SaveProfileDialog } from './ui/ProfileDialogs';
+import { PasteProfileDialog } from './ui/PasteProfileDialog';
 import { SettingsPanel } from './ui/SettingsPanel';
 import { Stage } from './ui/Stage';
 import { StatsPanel } from './ui/StatsPanel';
@@ -53,6 +54,7 @@ export function App({ ctrl }: { ctrl: ShellController }) {
   const [prompt, setPrompt] = useState<Prompt>(null);
   const [saveMode, setSaveMode] = useState<'save' | 'export' | null>(null);
   const [manageOpen, setManageOpen] = useState(false);
+  const [pasteOpen, setPasteOpen] = useState(false);
   const immersive = fullscreen.active;
 
   // A fresh mount is where the user wants to look next.
@@ -113,6 +115,7 @@ export function App({ ctrl }: { ctrl: ShellController }) {
             onPrompt={(kind) => setPrompt({ kind })}
             onSaveProfile={setSaveMode}
             onManageProfiles={() => setManageOpen(true)}
+            onPasteProfile={() => setPasteOpen(true)}
           />
         </div>
 
@@ -267,7 +270,8 @@ export function App({ ctrl }: { ctrl: ShellController }) {
         }}
       />
       <SaveProfileDialog ctrl={ctrl} mode={saveMode} profiles={profiles} onOpenChange={(o) => !o && setSaveMode(null)} />
-      <ProfilesDialog ctrl={ctrl} open={manageOpen} profiles={profiles} onOpenChange={setManageOpen} />
+      <ProfilesDialog ctrl={ctrl} open={manageOpen} profiles={profiles} onOpenChange={setManageOpen} onPaste={() => setPasteOpen(true)} />
+      <PasteProfileDialog open={pasteOpen} profiles={profiles} onOpenChange={setPasteOpen} />
       <ExitDialog report={state.lastExit} onClose={() => ctrl.dismissExit()} />
 
       {mount.dragging && (

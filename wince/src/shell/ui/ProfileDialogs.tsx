@@ -1,5 +1,5 @@
 /** Profile dialogs: save or export the current setup, and the list of saved profiles (apply, rename, export, delete). */
-import { Check, Download, FileUp, Pencil, Play, Trash2, Unlink, X } from 'lucide-react';
+import { Check, ClipboardPaste, Download, FileUp, Pencil, Play, Trash2, Unlink, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Badge } from '@/components/reui/badge';
 import { Button } from '@/components/ui/button';
@@ -234,7 +234,19 @@ function ProfileRow({ ctrl, saved, active, profiles, onApplied }: { ctrl: ShellC
 }
 
 /** The saved profiles. */
-export function ProfilesDialog({ ctrl, open, profiles, onOpenChange }: { ctrl: ShellController; open: boolean; profiles: ProfileActions; onOpenChange: (open: boolean) => void }) {
+export function ProfilesDialog({
+  ctrl,
+  open,
+  profiles,
+  onOpenChange,
+  onPaste,
+}: {
+  ctrl: ShellController;
+  open: boolean;
+  profiles: ProfileActions;
+  onOpenChange: (open: boolean) => void;
+  onPaste: () => void;
+}) {
   const state = useShell(ctrl);
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -264,6 +276,9 @@ export function ProfilesDialog({ ctrl, open, profiles, onOpenChange }: { ctrl: S
         <DialogFooter>
           <Button variant="outline" onClick={profiles.pickImport}>
             <FileUp /> Import…
+          </Button>
+          <Button variant="outline" onClick={onPaste}>
+            <ClipboardPaste /> Paste…
           </Button>
           <Button onClick={() => onOpenChange(false)}>Close</Button>
         </DialogFooter>

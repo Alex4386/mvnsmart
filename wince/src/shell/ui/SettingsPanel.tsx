@@ -77,6 +77,19 @@ export function SettingsPanel({ ctrl }: { ctrl: ShellController }) {
 
       <Separator />
 
+      <Section title="Device model" description="The OEM info string programs read with SystemParametersInfo(SPI_GETOEMINFO). Empty = default.">
+        <Input
+          aria-label="OEM info"
+          className="w-72"
+          placeholder="Windows CE Device"
+          defaultValue={s.oemInfo}
+          key={s.oemInfo}
+          onBlur={(e) => ctrl.updateSettings({ oemInfo: e.target.value })}
+        />
+      </Section>
+
+      <Separator />
+
       <Section title="GPS outputs" description="Serial devices that carry the position, each in its own protocol.">
         <GpsOutputsEditor ctrl={ctrl} />
       </Section>
