@@ -3,7 +3,7 @@
 The coredll/commctrl/ws2 exports wince-hle implements, each under the one module that owns it (`ApiTable::def`
 panics on duplicates). The registration tests check every section against the module's `register`.
 
-## crt (138)
+## crt (142)
 
 - `coredll.dll!__addd`
 - `coredll.dll!__adds`
@@ -32,7 +32,9 @@ panics on duplicates). The registration tests check every section against the mo
 - `coredll.dll!__nes`
 - `coredll.dll!__rt_sdiv`
 - `coredll.dll!__rt_sdiv64by64`
+- `coredll.dll!__rt_srsh`
 - `coredll.dll!__rt_udiv`
+- `coredll.dll!__rt_ursh`
 - `coredll.dll!__stod`
 - `coredll.dll!__stoi`
 - `coredll.dll!__stou`
@@ -143,8 +145,10 @@ panics on duplicates). The registration tests check every section against the mo
 - `coredll.dll!WideCharToMultiByte`
 - `coredll.dll!wsprintfW`
 - `coredll.dll!wvsprintfW`
+- `coredll.dll!??_L@YAXPAXIHP6AX0@Z1@Z`
+- `coredll.dll!??_M@YAXPAXIHP6AX0@Z@Z`
 
-## kernel (62)
+## kernel (67)
 
 - `coredll.dll!__C_specific_handler`
 - `coredll.dll!_XcptFilter`
@@ -208,6 +212,11 @@ panics on duplicates). The registration tests check every section against the mo
 - `coredll.dll!VirtualQuery`
 - `coredll.dll!WaitForMultipleObjects`
 - `coredll.dll!WaitForSingleObject`
+- `coredll.dll!GetSystemInfo`
+- `coredll.dll!QueryPerformanceCounter`
+- `coredll.dll!QueryPerformanceFrequency`
+- `coredll.dll!TryEnterCriticalSection`
+- `coredll.dll!__GetUserKData`
 
 ## gwes/gdi (80)
 
@@ -292,7 +301,7 @@ panics on duplicates). The registration tests check every section against the mo
 - `coredll.dll!StretchDIBits`
 - `coredll.dll!TransparentImage`
 
-## gwes/user (126)
+## gwes/user (127)
 
 - `coredll.dll!AdjustWindowRectEx`
 - `coredll.dll!AppendMenuW`
@@ -420,6 +429,7 @@ panics on duplicates). The registration tests check every section against the mo
 - `commctrl.dll!InitCommonControls`
 - `commctrl.dll!InitCommonControlsEx`
 - `commctrl.dll!PropertySheetW`
+- `coredll.dll!SystemParametersInfoW`
 
 ## fs (72)
 

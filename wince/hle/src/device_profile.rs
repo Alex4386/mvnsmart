@@ -117,6 +117,9 @@ mod tests {
     fn plain_config_is_a_profile() {
         let p = parse_profile(br#"{"screenWidth":480}"#).unwrap();
         assert!(p.mounts.is_empty() && p.autorun.is_none() && p.name.is_none());
+        assert_eq!(p.config.oem_info, crate::emu::DEFAULT_OEM_INFO);
+        assert_eq!(parse_profile(br#"{"oemInfo":"Model X"}"#).unwrap().config.oem_info, "Model X");
+        assert_eq!(parse_profile(br#"{"oemInfo":"  "}"#).unwrap().config.oem_info, crate::emu::DEFAULT_OEM_INFO);
         assert!(parse_profile(b"").unwrap().mounts.is_empty());
     }
 

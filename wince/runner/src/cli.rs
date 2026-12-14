@@ -27,6 +27,7 @@ OPTIONS:
   --profile FILE           Device profile JSON: screenWidth/screenHeight, registrySeed,
                            gpsOutputs [{device, protocol: nmea|sirf|ubx, sentences?}], gpsApi,
                            patches [{module, rva|addr, bytes, expect?, name?}] (binary patches),
+                           oemInfo (SPI_GETOEMINFO model string),
                            mounts [{cePath, hostDir}] and autorun {exe, args}. hostDir is relative to
                            the profile; a mount without one is asked for on the terminal. Without
                            --profile: wince-profile.json at the root of a --mount folder, else in the

@@ -16,6 +16,7 @@ pub fn register(t: &mut ApiTable) {
     t.def(D, "VirtualProtect", virtual_protect);
     t.def(D, "VirtualQuery", virtual_query);
     t.def(D, "GlobalMemoryStatus", global_memory_status);
+    t.def(D, "GetSystemInfo", get_system_info);
     t.def(D, "GetSystemMemoryDivision", get_system_memory_division);
     t.def(D, "SetSystemMemoryDivision", set_system_memory_division);
     t.def(D, "IsBadReadPtr", is_bad_read_ptr);
@@ -234,6 +235,21 @@ fn virtual_query(emu: &mut Emu, c: &mut ApiCall) -> ApiResult {
 }
 
 /// GlobalMemoryStatus(LPMEMORYSTATUS)
+/// GetSystemInfo(lpSystemInfo): SYSTEM_INFO of a single-core ARM device.
+fn get_system_info(emu: &mut Emu, c: &mut ApiCall) -> ApiResult {
+    let p = c.arg(emu, 0);
+    let mut b = Vec::with_capacity(36);
+    b.extend(PROCESSOR_ARCHITECTURE_ARM.to_le_bytes());
+    b.extend(0u16.to_le_bytes());
+    for v in [PAGE, MIN_APP_ADDRESS, MAX_APP_ADDRESS, 1, 1, PROCESSOR_ARM920, ALLOC_GRANULARITY] {
+        b.extend(v.to_le_bytes());
+    }
+    b.extend(PROCESSOR_LEVEL_ARM.to_le_bytes());
+    b.extend(0u16.to_le_bytes());
+    mem::write(emu, p, &b);
+    ApiResult::Void
+}
+
 fn global_memory_status(emu: &mut Emu, c: &mut ApiCall) -> ApiResult {
     let p = c.arg(emu, 0);
     // Cached mapped-file pages are reclaimable, so they do not count as used.

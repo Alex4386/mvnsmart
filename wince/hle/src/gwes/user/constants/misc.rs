@@ -76,6 +76,14 @@ pub const RT_DIALOG: u16 = 5;
 pub const RT_STRING: u16 = 6;
 pub const RT_ACCELERATOR: u16 = 9;
 
+// ── SystemParametersInfo (winuser.h) ──
+pub const SPI_SETWORKAREA: u32 = 47;
+pub const SPI_GETWORKAREA: u32 = 48;
+pub const SPI_GETPLATFORMTYPE: u32 = 257;
+pub const SPI_GETOEMINFO: u32 = 258;
+/// SPI_GETPLATFORMTYPE of a CE device that is not a Pocket PC or Smartphone.
+pub const PLATFORM_TYPE_GENERIC: &str = "Platform";
+
 // ── System metrics ──
 pub const SM_CXSCREEN: u32 = 0;
 pub const SM_CYSCREEN: u32 = 1;
@@ -126,6 +134,7 @@ pub const CCS_NODIVIDER: u32 = 0x0040;
 
 // ── Errors ──
 pub const ERROR_INVALID_PARAMETER: u32 = 87;
+pub const ERROR_INSUFFICIENT_BUFFER: u32 = 122;
 pub const ERROR_INVALID_WINDOW_HANDLE: u32 = 1400;
 pub const ERROR_INVALID_MENU_HANDLE: u32 = 1401;
 pub const ERROR_CLASS_ALREADY_EXISTS: u32 = 1410;

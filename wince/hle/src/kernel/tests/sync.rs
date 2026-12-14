@@ -144,6 +144,24 @@ fn critical_section_contention_and_layout() {
 }
 
 #[test]
+fn try_enter_critical_section_never_waits() {
+    let mut t = setup(0.0);
+    let a = host_thread(&mut t.emu);
+    let b = host_thread(&mut t.emu);
+    let cs = 0x9100;
+    map(&mut t.emu, cs, 0x100);
+    api_as(&mut t.emu, a, "InitializeCriticalSection", &[cs], 0);
+    assert_eq!(ret(api_as(&mut t.emu, a, "TryEnterCriticalSection", &[cs], 0)), 1);
+    assert_eq!(ret(api_as(&mut t.emu, a, "TryEnterCriticalSection", &[cs], 0)), 1);
+    assert_eq!(mem::r32(&mut t.emu, cs + CS_LOCK_COUNT), 2);
+    assert_eq!(ret(api_as(&mut t.emu, b, "TryEnterCriticalSection", &[cs], 0)), 0);
+    api_as(&mut t.emu, a, "LeaveCriticalSection", &[cs], 0);
+    api_as(&mut t.emu, a, "LeaveCriticalSection", &[cs], 0);
+    assert_eq!(ret(api_as(&mut t.emu, b, "TryEnterCriticalSection", &[cs], 0)), 1);
+    assert_eq!(mem::r32(&mut t.emu, cs + CS_OWNER_THREAD), b);
+}
+
+#[test]
 fn interlocked_operations() {
     let mut t = setup(0.0);
     host_thread(&mut t.emu);

@@ -170,8 +170,8 @@ that exceeds the capacity, Rust grows its buffer and calls again.
 | `emit` | `(json_ptr, json_len)` | `{"type":"state","state":"running|exited|crashed|idle","detail"}`, `{"type":"crash","reason","pc","regs":[17],"backtrace":[..]}`, `{"type":"stats","mips","frames","apiCalls"}` |
 
 The config JSON is `EmulatorConfig` from `src/shared/protocol.ts`:
-`{screenWidth, screenHeight, registrySeed: [{key, value, type, data}], gpsOutputs: [{device, protocol, sentences?}], gpsApi, traceApi, hostDlls?, profileScript?, patches?}` (`gpsPorts: ["COM1:"]` is still read as
-NMEA outputs).
+`{screenWidth, screenHeight, registrySeed: [{key, value, type, data}], gpsOutputs: [{device, protocol, sentences?}], gpsApi, traceApi, hostDlls?, profileScript?, patches?, oemInfo?}` (`gpsPorts: ["COM1:"]` is still read as
+NMEA outputs; `oemInfo` is the model string SystemParametersInfo(SPI_GETOEMINFO) returns).
 
 **Host DLLs** (`hostDlls`): DLLs a device has that are not part of CE (OEM drivers and libraries), as
 `{name, image}` (the DLL file, base64; placed in `\Windows` and loaded like any DLL) or a plugin, `{name, data?, exports}`

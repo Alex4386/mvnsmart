@@ -261,3 +261,45 @@ fn global_memory_status_reports_64mb() {
     assert!(avail > 0 && avail <= 64 << 20);
     assert!(mem::r32(e, 0xF01C) <= mem::r32(e, 0xF018));
 }
+
+#[test]
+fn get_system_info_describes_an_arm_device() {
+    let mut t = setup(0.0);
+    host_thread(&mut t.emu);
+    let e = &mut t.emu;
+    map(e, 0xA000, 0x1000);
+    api(e, "GetSystemInfo", &[0xA000]);
+    assert_eq!(mem::r16(e, 0xA000), PROCESSOR_ARCHITECTURE_ARM as u32);
+    assert_eq!(mem::r32(e, 0xA004), PAGE);
+    assert_eq!(mem::r32(e, 0xA014), 1, "one processor");
+    assert_eq!(mem::r32(e, 0xA018), PROCESSOR_ARM920);
+    assert_eq!(mem::r32(e, 0xA01C), ALLOC_GRANULARITY);
+}
+
+#[test]
+fn get_user_kdata_reads_the_kdata_page() {
+    let mut t = setup(0.0);
+    let a = host_thread(&mut t.emu);
+    let e = &mut t.emu;
+    // GetCurrentThreadId() on CE 6 = __GetUserKData(SYSHANDLE_OFFSET + 4 * SH_CURTHREAD).
+    assert_eq!(ret(api(e, "__GetUserKData", &[KDATA_TID - KDATA_TLS])), a);
+    assert_eq!(ret(api(e, "__GetUserKData", &[KDATA_PID - KDATA_TLS])), mem::r32(e, KDATA_PID));
+    assert_eq!(ret(api(e, "__GetUserKData", &[0x1000])), 0, "outside the page");
+}
+
+#[test]
+fn eh_vector_iterators_call_each_element() {
+    let mut t = setup(0.0);
+    host_thread(&mut t.emu);
+    // ctor/dtor: [r0] = [0xB100] += 1; [0xB104 + 4 * order] = r0 (the element address)
+    let mut a = Asm::new(CODE_BASE);
+    a.li(12, 0xB100).ldr(1, 12, 0).add_imm(1, 1, 1).str(1, 12, 0).str(1, 0, 0).bx_lr();
+    let ctor = a.install(&mut t.emu);
+    let e = &mut t.emu;
+    map(e, 0xB000, 0x1000);
+    api(e, "??_L@YAXPAXIHP6AX0@Z1@Z", &[0xB000, 8, 3, ctor, 0]);
+    assert_eq!(mem::r32(e, 0xB100), 3);
+    assert_eq!([mem::r32(e, 0xB000), mem::r32(e, 0xB008), mem::r32(e, 0xB010)], [1, 2, 3], "in order");
+    api(e, "??_M@YAXPAXIHP6AX0@Z@Z", &[0xB000, 8, 3, ctor]);
+    assert_eq!([mem::r32(e, 0xB000), mem::r32(e, 0xB008), mem::r32(e, 0xB010)], [6, 5, 4], "last first");
+}

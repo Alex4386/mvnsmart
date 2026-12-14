@@ -202,6 +202,8 @@ pub const WHDR_PREPARED: u32 = 0x02;
 pub const WHDR_BEGINLOOP: u32 = 0x04;
 pub const WHDR_ENDLOOP: u32 = 0x08;
 pub const WHDR_INQUEUE: u32 = 0x10;
+/// How far ahead of the emulator clock queued waveOut audio is sent to the host stream (ms).
+pub const FEED_AHEAD_MS: f64 = 2000.0;
 /// MMTIME: wType, then a union (DWORD for TIME_MS/SAMPLES/BYTES); 12 bytes in all.
 pub const MMTIME_SIZE: u32 = 12;
 pub const TIME_MS: u32 = 0x01;

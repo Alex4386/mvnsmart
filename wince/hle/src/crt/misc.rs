@@ -1,4 +1,4 @@
-//! Heap (malloc/new), _purecall, setjmp/longjmp, rand/srand and the sscanf entry point.
+//! Heap (malloc/new), the C++ array constructor/destructor iterators, _purecall, setjmp/longjmp, rand/srand and the sscanf entry point.
 
 use super::constants::*;
 use super::scanf::{scan, ScanArgs, ScanVal};
@@ -144,6 +144,27 @@ fn s_sscanf(e: &mut Emu, c: &mut ApiCall) -> ApiResult {
     ApiResult::Ret(scan(&input, &fmt, &mut a, CP_ACP) as u32)
 }
 
+// ── C++ arrays ──
+
+/// `eh vector constructor iterator'(ptr, size, count, ctor, dtor): ctor(ptr + i * size) for each element in order.
+/// (A constructor that throws would destroy the built ones with dtor; CE exceptions do not unwind through HLE calls.)
+fn eh_vector_ctor(e: &mut Emu, c: &mut ApiCall) -> ApiResult {
+    let (p, size, count, ctor) = (c.arg(e, 0), c.arg(e, 1), c.arg(e, 2) as i32, c.arg(e, 3));
+    for i in 0..count.max(0) as u32 {
+        kernel::call_guest(e, ctor, &[p.wrapping_add(i.wrapping_mul(size))]);
+    }
+    ApiResult::Void
+}
+
+/// `eh vector destructor iterator'(ptr, size, count, dtor): dtor for each element, last first.
+fn eh_vector_dtor(e: &mut Emu, c: &mut ApiCall) -> ApiResult {
+    let (p, size, count, dtor) = (c.arg(e, 0), c.arg(e, 1), c.arg(e, 2) as i32, c.arg(e, 3));
+    for i in (0..count.max(0) as u32).rev() {
+        kernel::call_guest(e, dtor, &[p.wrapping_add(i.wrapping_mul(size))]);
+    }
+    ApiResult::Void
+}
+
 pub fn register(t: &mut ApiTable) {
     def(t, "malloc", h_malloc);
     def(t, "calloc", h_calloc);
@@ -152,6 +173,8 @@ pub fn register(t: &mut ApiTable) {
     def(t, "_msize", h_msize);
     def(t, "??2@YAPAXI@Z", h_malloc);
     def(t, "??3@YAXPAX@Z", h_free);
+    def(t, "??_L@YAXPAXIHP6AX0@Z1@Z", eh_vector_ctor);
+    def(t, "??_M@YAXPAXIHP6AX0@Z@Z", eh_vector_dtor);
     def(t, "_purecall", purecall);
     def(t, "setjmp", sj_setjmp);
     def(t, "longjmp", sj_longjmp);

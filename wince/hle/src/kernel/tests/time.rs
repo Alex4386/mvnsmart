@@ -60,3 +60,18 @@ fn system_local_time_and_time_zone() {
     assert_eq!(ret(api(&mut t.emu, "LocalFileTimeToFileTime", &[0x9408, 0x9410])), 1);
     assert_eq!(mem::r64(&mut t.emu, 0x9410), mem::r64(&mut t.emu, 0x9400));
 }
+
+#[test]
+fn performance_counter_counts_microseconds() {
+    // The fake clock moves 1 ms per reading.
+    let mut t = setup(1.0);
+    host_thread(&mut t.emu);
+    map(&mut t.emu, 0x9000, 0x1000);
+    assert_eq!(ret(api(&mut t.emu, "QueryPerformanceFrequency", &[0x9000])), 1);
+    assert_eq!(mem::r64(&mut t.emu, 0x9000), PERF_COUNTER_HZ);
+    assert_eq!(ret(api(&mut t.emu, "QueryPerformanceCounter", &[0x9008])), 1);
+    assert_eq!(ret(api(&mut t.emu, "QueryPerformanceCounter", &[0x9010])), 1);
+    let (a, b) = (mem::r64(&mut t.emu, 0x9008), mem::r64(&mut t.emu, 0x9010));
+    assert_eq!(b - a, 1000, "1 ms = 1000 counts");
+    assert_eq!(ret(api(&mut t.emu, "QueryPerformanceCounter", &[0])), 0);
+}

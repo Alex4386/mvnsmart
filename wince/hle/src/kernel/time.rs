@@ -144,6 +144,8 @@ fn tz_ticks(emu: &mut Emu) -> i64 {
 pub fn register(t: &mut ApiTable) {
     const D: &str = "coredll.dll";
     t.def(D, "GetTickCount", get_tick_count);
+    t.def(D, "QueryPerformanceCounter", query_performance_counter);
+    t.def(D, "QueryPerformanceFrequency", query_performance_frequency);
     t.def(D, "GetSystemTime", get_system_time);
     t.def(D, "GetLocalTime", get_local_time);
     t.def(D, "SetSystemTime", set_system_time);
@@ -156,6 +158,26 @@ pub fn register(t: &mut ApiTable) {
 
 fn get_tick_count(emu: &mut Emu, _c: &mut ApiCall) -> ApiResult {
     ApiResult::Ret(super::tick_count(emu))
+}
+
+fn write_large_integer(emu: &mut Emu, c: &mut ApiCall, v: u64) -> ApiResult {
+    let p = c.arg(emu, 0);
+    if p == 0 {
+        c.set_last_error(emu, ERROR_INVALID_PARAMETER);
+        return ApiResult::Ret(0);
+    }
+    mem::write(emu, p, &v.to_le_bytes());
+    ApiResult::Ret(1)
+}
+
+/// QueryPerformanceCounter(lpPerformanceCount): microseconds since boot.
+fn query_performance_counter(emu: &mut Emu, c: &mut ApiCall) -> ApiResult {
+    let us = ((super::sched::now(emu) - emu.kernel.sched.boot_ms).max(0.0) * (PERF_COUNTER_HZ / 1000) as f64) as u64;
+    write_large_integer(emu, c, us)
+}
+
+fn query_performance_frequency(emu: &mut Emu, c: &mut ApiCall) -> ApiResult {
+    write_large_integer(emu, c, PERF_COUNTER_HZ)
 }
 
 fn get_system_time(emu: &mut Emu, c: &mut ApiCall) -> ApiResult {

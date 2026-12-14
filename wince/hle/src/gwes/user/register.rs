@@ -148,6 +148,7 @@ const COREDLL_APIS: &[(&str, ApiFn)] = &[
     ("GetClipboardFormatNameW", misc::api_get_clipboard_format_name),
     ("IsClipboardFormatAvailable", misc::api_is_clipboard_format_available),
     ("GetSystemMetrics", misc::api_get_system_metrics),
+    ("SystemParametersInfoW", misc::api_system_parameters_info),
     ("CopyRect", misc::api_copy_rect),
     ("EqualRect", misc::api_equal_rect),
     ("InflateRect", misc::api_inflate_rect),

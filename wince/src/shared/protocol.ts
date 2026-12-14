@@ -109,6 +109,8 @@ export interface EmulatorConfig {
   profileScript?: string;
   /** Bytes written into module images as they load (hle/src/patch.rs). */
   patches?: BinaryPatch[];
+  /** SystemParametersInfo(SPI_GETOEMINFO): the device's model string, which some programs check. Missing = default. */
+  oemInfo?: string;
 }
 
 /**

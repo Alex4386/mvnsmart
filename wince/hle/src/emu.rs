@@ -24,6 +24,9 @@ pub enum RegSeedData {
     MultiSz(Vec<String>),
 }
 
+/// SPI_GETOEMINFO when the device profile does not give one.
+pub const DEFAULT_OEM_INFO: &str = "Windows CE Device";
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Config {
     pub screen_width: u32,
@@ -37,11 +40,13 @@ pub struct Config {
     pub host_dlls: Vec<crate::host_dll::HostDll>,
     /// Binary patches applied to module images as they load (patch.rs).
     pub patches: Vec<crate::patch::BinPatch>,
+    /// SystemParametersInfo(SPI_GETOEMINFO): the device's OEM/model string, which some programs check.
+    pub oem_info: String,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Config { screen_width: 320, screen_height: 240, registry_seed: Vec::new(), gps: gps::GpsConfig::default(), trace_api: false, host_dlls: Vec::new(), patches: Vec::new() }
+        Config { screen_width: 320, screen_height: 240, registry_seed: Vec::new(), gps: gps::GpsConfig::default(), trace_api: false, host_dlls: Vec::new(), patches: Vec::new(), oem_info: DEFAULT_OEM_INFO.to_string() }
     }
 }
 

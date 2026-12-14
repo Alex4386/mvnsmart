@@ -2252,6 +2252,8 @@ pub static ORDINAL_TABLES: &[(&str, &[(u16, &str)])] = &[
         (2509, "CeCertVerify"),
         (2510, "CeGetProcessTrust"),
         (2511, "CeOpenFileHandle"),
+        // CE 6.0: kfuncs.h reads PUserKData through it (GetCurrentThreadId, GetCurrentProcessId, ...).
+        (2528, "__GetUserKData"),
     ]),
     ("ws2.dll", &[
     ]),

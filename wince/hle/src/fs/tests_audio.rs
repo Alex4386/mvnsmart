@@ -241,6 +241,33 @@ fn break_loop_finishes_the_current_pass() {
 }
 
 #[test]
+fn endless_loop_is_fed_a_little_at_a_time() {
+    let (mut t, _) = world();
+    let e = &mut t.emu;
+    open(e, 0, 0, CALLBACK_NULL);
+    let h = mem::r32(e, PHWO);
+    // dwLoops = 0xFFFFFFFF: loops until waveOutBreakLoop/Reset; only FEED_AHEAD_MS of it goes to the host.
+    write_header(e, HDR, DATA, FRAMES * 2, WHDR_BEGINLOOP | WHDR_ENDLOOP, u32::MAX);
+    ret(api(e, "waveOutPrepareHeader", &[h, HDR, 32]));
+    assert_eq!(ret(api(e, "waveOutWrite", &[h, HDR, 32])), MMSYSERR_NOERROR);
+    let ahead = (FEED_AHEAD_MS as u32 * RATE / 1000) as usize;
+    assert_eq!(writes(&t.log), vec![ahead]);
+    assert_eq!(e.next_wake_ms(), FEED_AHEAD_MS / 2.0, "woken to top up before the host runs dry");
+    super::audio_tick(e, 1000.0);
+    assert_eq!(writes(&t.log), vec![ahead, ahead / 2], "topped up to 1 s + FEED_AHEAD_MS");
+    assert_eq!(flags(e, HDR) & WHDR_DONE, 0);
+    // The top-up continues the loop where the last write stopped (frame 24000 = pass 30, frame 0: the ramp's start).
+    let last = match t.log.borrow().wave.iter().rev().find_map(|w| if let WaveCall::Write { samples, .. } = w { Some(samples.clone()) } else { None }) {
+        Some(s) => s,
+        None => panic!("no write"),
+    };
+    assert_eq!(&last[..2], &[0, 8]);
+    wave_out::break_loop(e, h, 1050.0);
+    super::audio_tick(e, 1100.0);
+    assert_eq!(flags(e, HDR) & WHDR_DONE, WHDR_DONE, "the pass playing at 1050 ms ends at 1100 ms");
+}
+
+#[test]
 fn compressed_formats_need_the_mapper_and_events_are_set() {
     let (mut t, _) = world();
     let e = &mut t.emu;

@@ -92,6 +92,21 @@ fn div64(emu: &mut Emu, c: &ApiCall, signed: bool, want_rem: bool) -> ApiResult 
     ApiResult::Ret64(out as u32, (out >> 32) as u32)
 }
 
+/// __rt_srsh / __rt_ursh(value: r0:r1, shift: r2): 64-bit right shift (arithmetic / logical); shifts of 64 or
+/// more give the sign fill / 0.
+fn rsh64(c: &ApiCall, signed: bool) -> ApiResult {
+    let v = c.regs[0] as u64 | ((c.regs[1] as u64) << 32);
+    let n = c.regs[2].min(63);
+    let out = if signed {
+        ((v as i64) >> n) as u64
+    } else if c.regs[2] >= 64 {
+        0
+    } else {
+        v >> n
+    };
+    ApiResult::Ret64(out as u32, (out >> 32) as u32)
+}
+
 pub fn register(t: &mut ApiTable) {
     def(t, "__rt_sdiv", rt_sdiv);
     def(t, "__rt_udiv", rt_udiv);
@@ -99,6 +114,8 @@ pub fn register(t: &mut ApiTable) {
     def(t, "__rt_udiv64by64", |e, c| div64(e, c, false, false));
     def(t, "__rt_srem64by64", |e, c| div64(e, c, true, true));
     def(t, "__rt_urem64by64", |e, c| div64(e, c, false, true));
+    def(t, "__rt_srsh", |_, c| rsh64(c, true));
+    def(t, "__rt_ursh", |_, c| rsh64(c, false));
 }
 
 #[cfg(test)]

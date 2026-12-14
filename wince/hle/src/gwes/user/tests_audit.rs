@@ -347,3 +347,22 @@ fn send_message_broadcast_reaches_every_top_level_window() {
 }
 
 use crate::gwes::{Point, Rect};
+
+#[test]
+fn system_parameters_info_work_area_platform_and_oem_info() {
+    use crate::kernel::tests::util::{api, host_thread, map, ret, setup};
+    let mut t = setup(0.0);
+    host_thread(&mut t.emu);
+    let e = &mut t.emu;
+    e.cfg.oem_info = "Model X".into();
+    map(e, 0xA000, 0x1000);
+    assert_eq!(ret(api(e, "SystemParametersInfoW", &[SPI_GETWORKAREA, 0, 0xA000, 0])), 1);
+    let (w, h) = crate::gwes::gdi::screen_size(e);
+    assert_eq!(Rect::read(e, 0xA000), Rect { left: 0, top: 0, right: w as i32, bottom: h as i32 });
+    assert_eq!(ret(api(e, "SystemParametersInfoW", &[SPI_GETOEMINFO, 64, 0xA100, 0])), 1);
+    assert_eq!(crate::mem::wstr(e, 0xA100, None), "Model X");
+    assert_eq!(ret(api(e, "SystemParametersInfoW", &[SPI_GETOEMINFO, 8, 0xA100, 0])), 0, "buffer too small");
+    assert_eq!(ret(api(e, "SystemParametersInfoW", &[SPI_GETPLATFORMTYPE, 64, 0xA200, 0])), 1);
+    assert_eq!(crate::mem::wstr(e, 0xA200, None), PLATFORM_TYPE_GENERIC);
+    assert_eq!(ret(api(e, "SystemParametersInfoW", &[0xFFFF, 0, 0, 0])), 0);
+}

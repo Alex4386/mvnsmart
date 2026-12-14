@@ -2,7 +2,8 @@
 //!
 //! Each open device is a host stream (Platform::wave_*) of 16-bit PCM; compressed formats opened through the wave
 //! mapper are decoded here. The emulator keeps the clock: a queued buffer is scheduled right after the previous one
-//! (or now, after an underrun), sent to the host at once, and returned to the program (WHDR_DONE + WOM_DONE) when its
+//! (or now, after an underrun), sent to the host up to FEED_AHEAD_MS ahead of the clock (topped up on every tick, so
+//! a buffer looping forever costs no more than that), and returned to the program (WHDR_DONE + WOM_DONE) when its
 //! playing time has passed. Completion is checked on every emulator step (`tick`) and `next_wake_ms` wakes the host
 //! for the next one. Pausing drops what the host holds and remembers how far each buffer got; restarting sends the
 //! rest again from guest memory, where the program must keep prepared buffers until they are done.
@@ -42,6 +43,8 @@ struct Item {
     played: u64,
     /// Host clock when the rest of the buffer starts playing; None while paused or not yet scheduled.
     start_ms: Option<f64>,
+    /// Frames after `played` already sent to the host stream.
+    sent: u64,
 }
 
 pub struct Device {
@@ -77,6 +80,13 @@ impl Item {
     fn end_ms(&self, rate: u32) -> Option<f64> {
         self.start_ms.map(|s| s + (self.total() - self.played) as f64 * 1000.0 / rate as f64)
     }
+    fn unsent(&self) -> u64 {
+        self.total() - self.played - self.sent
+    }
+    /// When the host runs out of what was sent for this item.
+    fn sent_end_ms(&self, rate: u32) -> Option<f64> {
+        self.start_ms.map(|s| s + self.sent as f64 * 1000.0 / rate as f64)
+    }
 }
 
 impl Device {
@@ -97,64 +107,86 @@ pub fn alloc_stream(emu: &mut Emu) -> u32 {
     s.next_stream
 }
 
-/// The not-yet-played frames of an item as 16-bit PCM, read again from guest memory.
-fn remaining_pcm(emu: &mut Emu, fmt: &WaveFormat, it: &Item) -> Vec<u8> {
-    if it.frames == 0 || it.played >= it.total() {
+/// `n` frames of an item starting at frame `from` of its whole run (all passes), as 16-bit PCM read from guest memory.
+fn pcm_range(emu: &mut Emu, fmt: &WaveFormat, it: &Item, from: u64, n: u64) -> Vec<u8> {
+    if it.frames == 0 || n == 0 {
         return Vec::new();
     }
     let data = mem::read(emu, it.data, it.len as usize);
     let ch = fmt.channels as usize;
     let mut pcm = fmt.decode(&data);
     pcm.truncate(it.frames as usize * ch);
-    let offset = (it.played % it.frames) as usize * ch;
-    let passes_left = (it.total() - it.played).div_ceil(it.frames) as usize;
-    let mut out = Vec::with_capacity((it.total() - it.played) as usize * ch * 2);
-    for pass in 0..passes_left {
-        let from = if pass == 0 { offset } else { 0 };
-        for s in &pcm[from..] {
+    let mut out = Vec::with_capacity(n as usize * ch * 2);
+    let (mut at, end) = (from, from + n);
+    while at < end {
+        let off = (at % it.frames) as usize;
+        let take = ((it.frames as usize - off) as u64).min(end - at) as usize;
+        for s in &pcm[off * ch..(off + take) * ch] {
             out.extend_from_slice(&s.to_le_bytes());
         }
+        at += take as u64;
     }
     out
 }
 
-/// Schedules every unscheduled item of a playing device after what is already scheduled, sending its PCM to the host.
-fn schedule(emu: &mut Emu, h: u32, now: f64) {
+/// Sends the host what the scheduled items play until `now + FEED_AHEAD_MS`, in queue order.
+fn feed(emu: &mut Emu, h: u32, now: f64) {
     let Some(d) = emu.fs.wave_out.devices.get(&h) else { return };
     if d.paused {
         return;
     }
     let (fmt, stream) = (d.fmt.clone(), d.stream);
-    let mut last_end = d.last_end.max(now);
-    let mut sends = Vec::new();
-    let mut starts = Vec::new();
-    for (i, it) in d.queue.iter().enumerate() {
-        if it.start_ms.is_some() {
-            last_end = last_end.max(it.end_ms(fmt.rate).unwrap_or(now));
+    let horizon = now + FEED_AHEAD_MS;
+    let mut i = 0;
+    loop {
+        let d = emu.fs.wave_out.devices.get_mut(&h).unwrap();
+        let Some(it) = d.queue.get_mut(i) else { return };
+        let Some(sent_end) = it.sent_end_ms(fmt.rate) else { return };
+        if it.unsent() == 0 {
+            i += 1;
             continue;
         }
-        starts.push((i, last_end));
-        last_end += (it.total() - it.played) as f64 * 1000.0 / fmt.rate as f64;
-        sends.push(it.clone());
-    }
-    let d = emu.fs.wave_out.devices.get_mut(&h).unwrap();
-    for (i, s) in starts {
-        d.queue[i].start_ms = Some(s);
-    }
-    d.last_end = last_end;
-    for it in sends {
-        let pcm = remaining_pcm(emu, &fmt, &it);
+        if sent_end >= horizon {
+            return;
+        }
+        let want = ((horizon - sent_end) * fmt.rate as f64 / 1000.0).ceil() as u64;
+        let n = want.clamp(1, it.unsent());
+        let from = it.played + it.sent;
+        it.sent += n;
+        let it = it.clone();
+        let pcm = pcm_range(emu, &fmt, &it, from, n);
         if !pcm.is_empty() {
             emu.plat.wave_write(stream, &pcm);
         }
     }
 }
 
+/// Schedules every unscheduled item of a playing device after what is already scheduled and feeds the host.
+fn schedule(emu: &mut Emu, h: u32, now: f64) {
+    let Some(d) = emu.fs.wave_out.devices.get_mut(&h) else { return };
+    if d.paused {
+        return;
+    }
+    let rate = d.fmt.rate;
+    let mut last_end = d.last_end.max(now);
+    for it in d.queue.iter_mut() {
+        if it.start_ms.is_some() {
+            last_end = last_end.max(it.end_ms(rate).unwrap_or(now));
+            continue;
+        }
+        it.start_ms = Some(last_end);
+        it.sent = 0;
+        last_end += (it.total() - it.played) as f64 * 1000.0 / rate as f64;
+    }
+    d.last_end = last_end;
+    feed(emu, h, now);
+}
+
 /// Queues a written header (already validated and flagged WHDR_INQUEUE).
 pub fn enqueue(emu: &mut Emu, h: u32, hdr: u32, data: u32, len: u32, loops: u32, now: f64) {
     let Some(d) = emu.fs.wave_out.devices.get_mut(&h) else { return };
     let frames = d.fmt.frames_in(len as usize) as u64;
-    d.queue.push_back(Item { hdr, data, len, loops: loops.max(1), frames, played: 0, start_ms: None });
+    d.queue.push_back(Item { hdr, data, len, loops: loops.max(1), frames, played: 0, start_ms: None, sent: 0 });
     schedule(emu, h, now);
 }
 
@@ -165,6 +197,7 @@ fn halt(emu: &mut Emu, h: u32, now: f64) {
     for it in d.queue.iter_mut() {
         it.played = it.played_at(now, rate);
         it.start_ms = None;
+        it.sent = 0;
     }
     d.last_end = now;
     let stream = d.stream;
@@ -250,18 +283,23 @@ pub fn tick(emu: &mut Emu, now: f64) {
     handles.sort_unstable();
     for h in handles {
         retire(emu, h, now);
+        feed(emu, h, now);
     }
 }
 
-/// When the next buffer completes (host clock); INFINITY if none is playing.
+/// When the next buffer completes or the host needs more PCM (host clock); INFINITY if none is playing.
 pub fn next_wake_ms(emu: &Emu) -> f64 {
-    emu.fs
-        .wave_out
-        .devices
-        .values()
-        .filter(|d| !d.paused)
-        .filter_map(|d| d.queue.front().and_then(|i| i.end_ms(d.fmt.rate)))
-        .fold(f64::INFINITY, f64::min)
+    let mut wake = f64::INFINITY;
+    for d in emu.fs.wave_out.devices.values().filter(|d| !d.paused) {
+        let rate = d.fmt.rate;
+        if let Some(e) = d.queue.front().and_then(|i| i.end_ms(rate)) {
+            wake = wake.min(e);
+        }
+        if let Some(e) = d.queue.iter().find(|i| i.unsent() > 0).and_then(|i| i.sent_end_ms(rate)) {
+            wake = wake.min(e - FEED_AHEAD_MS / 2.0);
+        }
+    }
+    wake
 }
 
 /// Frames played since open or the last reset.

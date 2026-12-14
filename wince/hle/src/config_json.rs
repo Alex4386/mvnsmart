@@ -25,6 +25,8 @@ struct ConfigJson {
     host_dlls: Option<Vec<Value>>,
     /// Binary patches of module images: {"module", "rva" | "addr", "bytes", "expect"?, "name"?} (patch.rs).
     patches: Option<Vec<Value>>,
+    /// SPI_GETOEMINFO string (device model).
+    oem_info: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -73,6 +75,9 @@ pub fn parse_config(json: &[u8]) -> Result<Config, String> {
     }
     cfg.gps = gps_config(j.gps_outputs, j.gps_ports.unwrap_or_default(), j.gps_api.unwrap_or(false))?;
     cfg.trace_api = j.trace_api.unwrap_or(false);
+    if let Some(o) = j.oem_info.filter(|o| !o.trim().is_empty()) {
+        cfg.oem_info = o;
+    }
     for d in j.host_dlls.unwrap_or_default() {
         let dll = parse_host_dll(&d).map_err(|e| format!("config: hostDlls: {e}"))?;
         if cfg.host_dlls.iter().any(|h| h.name == dll.name) {

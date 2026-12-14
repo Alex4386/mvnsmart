@@ -4,6 +4,14 @@
 
 // ── Guest address space layout (ARCHITECTURE.md) ──
 pub const PAGE: u32 = 0x1000;
+// ── GetSystemInfo (winnt.h) ──
+pub const PROCESSOR_ARCHITECTURE_ARM: u16 = 5;
+pub const PROCESSOR_ARM920: u32 = 2336;
+/// ARMv4 and later report level 4.
+pub const PROCESSOR_LEVEL_ARM: u16 = 4;
+/// lpMinimumApplicationAddress / lpMaximumApplicationAddress of a CE 6 process.
+pub const MIN_APP_ADDRESS: u32 = 0x1_0000;
+pub const MAX_APP_ADDRESS: u32 = 0x7FFF_FFFF;
 /// VirtualAlloc allocation granularity (SYSTEM_INFO.dwAllocationGranularity).
 pub const ALLOC_GRANULARITY: u32 = 0x1_0000;
 pub const USER_VM_BASE: u32 = 0x0020_0000;
@@ -200,6 +208,8 @@ pub const EXCEPTION_DISPOSITION_CONTINUE_SEARCH: u32 = 1;
 /// FILETIME ticks (100 ns) between 1601-01-01 and 1970-01-01.
 pub const FILETIME_UNIX_EPOCH: u64 = 116_444_736_000_000_000;
 pub const FILETIME_PER_MS: u64 = 10_000;
+/// QueryPerformanceFrequency: the performance counter counts microseconds of the emulator clock.
+pub const PERF_COUNTER_HZ: u64 = 1_000_000;
 pub const SYSTEMTIME_SIZE: u32 = 16;
 /// TIME_ZONE_INFORMATION: Bias, StandardName[32], StandardDate, StandardBias, DaylightName[32], DaylightDate,
 /// DaylightBias.

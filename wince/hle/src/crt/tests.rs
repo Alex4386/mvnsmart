@@ -2,6 +2,7 @@
 
 use super::printf::{format, FmtArgs, FmtOpts};
 use crate::api::ordinals::ORDINAL_TABLES;
+use crate::api::ordinals_mangled::MANGLED_ORDINAL_TABLES;
 use crate::api::ApiTable;
 use std::collections::HashMap;
 
@@ -17,8 +18,13 @@ fn every_owned_api_is_registered_and_every_registration_is_a_coredll_export() {
         assert!(t.get("coredll.dll", name).is_some(), "crt API {name} is not registered");
         owned.push(name);
     }
-    assert_eq!(owned.len(), 138);
-    let exports: Vec<&str> = ORDINAL_TABLES.iter().find(|(d, _)| *d == "coredll.dll").unwrap().1.iter().map(|e| e.1).collect();
+    assert_eq!(owned.len(), 142);
+    let exports: Vec<&str> = ORDINAL_TABLES
+        .iter()
+        .chain(MANGLED_ORDINAL_TABLES)
+        .filter(|(d, _)| *d == "coredll.dll")
+        .flat_map(|(_, t)| t.iter().map(|e| e.1))
+        .collect();
     for d in t.iter() {
         assert_eq!(d.dll, "coredll.dll");
         assert!(exports.contains(&d.name) || owned.contains(&d.name), "{} is not a coredll export", d.name);
@@ -30,9 +36,9 @@ fn every_owned_api_is_registered_and_every_registration_is_a_coredll_export() {
             assert!(t.get("coredll.dll", name).is_none(), "{name} is owned by another module");
         }
     }
-    // Owned APIs the generated ordinal table lacks (operator new/delete, ordinals 1095/1094): a contract request.
+    // Every owned API is a coredll export (the C++-mangled ones are in the mangled table).
     let missing: Vec<&str> = owned.iter().copied().filter(|n| !exports.contains(n)).collect();
-    assert_eq!(missing, vec!["??2@YAPAXI@Z", "??3@YAXPAX@Z"]);
+    assert!(missing.is_empty(), "not coredll exports: {missing:?}");
 }
 
 /// Arguments for printf tests: words, plus a fake memory of strings by address.

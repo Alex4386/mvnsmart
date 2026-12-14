@@ -251,6 +251,11 @@ fn rt_div_register_conventions() {
     assert_eq!(api(&mut emu, "__rt_srem64by64", [m as u32, (m >> 32) as u32, 3, 0]), ((-1i64) as u32, u32::MAX));
     // Division by zero: 0 and a warning, not a host panic.
     assert_eq!(api(&mut emu, "__rt_udiv", [0, 5, 0, 0]), (0, 0));
+    let m = -0x1_2345_6789i64 as u64;
+    assert_eq!(api(&mut emu, "__rt_srsh", [m as u32, (m >> 32) as u32, 4, 0]), ((-0x1234_5679i64) as u32, u32::MAX));
+    assert_eq!(api(&mut emu, "__rt_srsh", [m as u32, (m >> 32) as u32, 70, 0]), (u32::MAX, u32::MAX));
+    assert_eq!(api(&mut emu, "__rt_ursh", [0, 0x8000_0000, 63, 0]), (1, 0));
+    assert_eq!(api(&mut emu, "__rt_ursh", [0, 0x8000_0000, 64, 0]), (0, 0));
     assert_eq!(api(&mut emu, "__rt_sdiv64by64", [5, 0, 0, 0]), (0, 0));
     assert!(log.borrow().lines.iter().any(|l| l.2.contains("division by zero")));
 }

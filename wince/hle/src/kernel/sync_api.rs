@@ -23,6 +23,7 @@ pub fn register(t: &mut ApiTable) {
     t.def(D, "InitializeCriticalSection", initialize_critical_section);
     t.def(D, "DeleteCriticalSection", delete_critical_section);
     t.def(D, "EnterCriticalSection", enter_critical_section);
+    t.def(D, "TryEnterCriticalSection", try_enter_critical_section);
     t.def(D, "LeaveCriticalSection", leave_critical_section);
     t.def(D, "InterlockedIncrement", interlocked_increment);
     t.def(D, "InterlockedDecrement", interlocked_decrement);
@@ -328,6 +329,22 @@ fn enter_critical_section(emu: &mut Emu, c: &mut ApiCall) -> ApiResult {
     }
     sync::write_cs(emu, cs);
     ApiResult::Void
+}
+
+/// TryEnterCriticalSection: takes the section if it is free or already ours (TRUE); never waits.
+fn try_enter_critical_section(emu: &mut Emu, c: &mut ApiCall) -> ApiResult {
+    let (cs, tid) = (c.arg(emu, 0), c.tid);
+    let e = emu.kernel.sync.crit.entry(cs).or_default();
+    match e.owner {
+        None => {
+            e.owner = Some(tid);
+            e.count = 1;
+        }
+        Some(o) if o == tid => e.count += 1,
+        Some(_) => return ApiResult::Ret(0),
+    }
+    sync::write_cs(emu, cs);
+    ApiResult::Ret(1)
 }
 
 fn leave_critical_section(emu: &mut Emu, c: &mut ApiCall) -> ApiResult {

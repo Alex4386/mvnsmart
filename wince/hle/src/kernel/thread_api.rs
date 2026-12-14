@@ -20,6 +20,7 @@ pub fn register(t: &mut ApiTable) {
     t.def(D, "TlsGetValue", tls_get_value);
     t.def(D, "TlsSetValue", tls_set_value);
     t.def(D, "GetLastError", get_last_error);
+    t.def(D, "__GetUserKData", get_user_kdata);
     t.def(D, "SetLastError", set_last_error);
     t.def(D, "CloseHandle", close_handle);
 }
@@ -157,6 +158,16 @@ fn tls_set_value(emu: &mut Emu, c: &mut ApiCall) -> ApiResult {
     };
     mem::w32(emu, base + 4 * slot, v);
     ApiResult::Ret(1)
+}
+
+/// __GetUserKData(dwOfst): CE 6 reads PUserKData through this call (kfuncs.h: GetCurrentThreadId() is
+/// __GetUserKData(SYSHANDLE_OFFSET + SH_CURTHREAD * 4)).
+fn get_user_kdata(emu: &mut Emu, c: &mut ApiCall) -> ApiResult {
+    let ofs = c.arg(emu, 0);
+    if ofs > KDATA_PAGE + PAGE - KDATA_TLS - 4 {
+        return ApiResult::Ret(0);
+    }
+    ApiResult::Ret(mem::r32(emu, KDATA_TLS + ofs))
 }
 
 fn get_last_error(emu: &mut Emu, c: &mut ApiCall) -> ApiResult {

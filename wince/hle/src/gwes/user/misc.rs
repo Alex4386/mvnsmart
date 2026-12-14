@@ -77,6 +77,41 @@ pub fn api_get_system_metrics(emu: &mut Emu, c: &mut ApiCall) -> ApiResult {
     ApiResult::Ret(system_metric(emu, i) as u32)
 }
 
+/// Writes `s` to a WCHAR buffer of `bytes` bytes; FALSE (ERROR_INSUFFICIENT_BUFFER) when it does not fit.
+fn spi_string(emu: &mut Emu, c: &mut ApiCall, buf: u32, bytes: u32, s: &str) -> ApiResult {
+    let need = (s.encode_utf16().count() + 1) * 2;
+    if buf == 0 || (bytes as usize) < need {
+        c.set_last_error(emu, ERROR_INSUFFICIENT_BUFFER);
+        return ApiResult::Ret(0);
+    }
+    mem::write_wstr(emu, buf, s, None);
+    ApiResult::Ret(1)
+}
+
+/// SystemParametersInfoW(uiAction, uiParam, pvParam, fWinIni): the work area (the whole screen: no taskbar),
+/// the platform type and the OEM info string (the device profile's oemInfo).
+pub fn api_system_parameters_info(emu: &mut Emu, c: &mut ApiCall) -> ApiResult {
+    let (action, param, pv) = (c.arg(emu, 0), c.arg(emu, 1), c.arg(emu, 2));
+    match action {
+        SPI_GETWORKAREA if pv != 0 => {
+            let (w, h) = gdi::screen_size(emu);
+            Rect { left: 0, top: 0, right: w as i32, bottom: h as i32 }.write(emu, pv);
+            ApiResult::Ret(1)
+        }
+        SPI_SETWORKAREA => ApiResult::Ret(1),
+        SPI_GETPLATFORMTYPE => spi_string(emu, c, pv, param, PLATFORM_TYPE_GENERIC),
+        SPI_GETOEMINFO => {
+            let oem = emu.cfg.oem_info.clone();
+            spi_string(emu, c, pv, param, &oem)
+        }
+        _ => {
+            emu.log(crate::platform::LogLevel::Debug, "user", &format!("SystemParametersInfoW: action {action} is not supported"));
+            c.set_last_error(emu, ERROR_INVALID_PARAMETER);
+            ApiResult::Ret(0)
+        }
+    }
+}
+
 /// GetOpenFileNameW / GetSaveFileNameW: no file dialog UI; the user "cancels".
 pub fn api_get_file_name(emu: &mut Emu, c: &mut ApiCall) -> ApiResult {
     emu.log(crate::platform::LogLevel::Warn, "user", &format!("{}: common file dialogs are not supported", c.name));
