@@ -1,19 +1,19 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { offerFromHash } from './gps/remote-code';
+import { codeFromHash } from './gps/remote-code';
 import { SenderPage } from './gps/SenderPage';
 import { App } from './shell/App';
 import { ShellController } from './shell/controller';
 import './styles.css';
 
 const root = createRoot(document.getElementById('app')!);
-const offer = offerFromHash(location.hash);
+const sendCode = codeFromHash(location.hash);
 
-if (offer) {
+if (sendCode) {
   // A remote GPS link: this device only sends its position; no emulator is loaded.
   root.render(
     <StrictMode>
-      <SenderPage offerCode={offer} />
+      <SenderPage code={sendCode} />
     </StrictMode>,
   );
 } else {

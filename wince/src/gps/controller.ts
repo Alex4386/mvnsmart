@@ -5,6 +5,7 @@
 import type { GpsFix } from '../shared/protocol';
 import { GPS_INTERVAL_MS } from './constants';
 import { GeolocationSource, type GeoPermission } from './geolocation';
+import { newPairing, PairChannel, pairingCode, type Pairing } from './pairing';
 import { RemoteGpsReceiver, type RemoteState } from './remote';
 import { GpsSimulator, type SimulatorSnapshot } from './simulator';
 
@@ -16,7 +17,13 @@ export interface RemoteStatus {
   offerCode: string | null;
   /** Why the link failed or closed, or the sender's reason for having no fix. */
   detail: string | null;
+  /** The pairing code while the automatic pairing room is open (the QR link carries it). */
+  pairCode: string | null;
+  /** Why automatic pairing is not available (then the codes go by hand). */
+  pairError: string | null;
 }
+
+const REMOTE_IDLE: RemoteStatus = { state: 'idle', offerCode: null, detail: null, pairCode: null, pairError: null };
 
 /** A browser fix older than this is no longer reported as valid. */
 export const BROWSER_FIX_STALE_MS = 30_000;
@@ -40,7 +47,8 @@ export class GpsController {
   private browserFix: GpsFix | null = null;
   private browserFixAt = 0;
   private receiver: RemoteGpsReceiver | null = null;
-  private remote: RemoteStatus = { state: 'idle', offerCode: null, detail: null };
+  private pair: PairChannel | null = null;
+  private remote: RemoteStatus = REMOTE_IDLE;
   private permission: GeoPermission = 'unknown';
   private error: string | null = null;
   private lastFix: GpsFix | null = null;
@@ -97,14 +105,16 @@ export class GpsController {
     this.emit();
   }
 
-  /** Remote mode: starts a new link and resolves to its offer code (for the sender link). */
+  /** Remote mode: starts a new link and resolves to its offer code (for the sender link). Also opens a pairing room. */
   async remoteOffer(): Promise<string> {
     if (this.mode !== 'remote') throw new Error('Choose the Remote GPS source first');
     this.receiver?.close();
+    this.closePair();
     const r = new RemoteGpsReceiver({
       onState: (state, detail) => {
         if (r !== this.receiver) return;
         this.remote = { ...this.remote, state, detail: detail ?? null, offerCode: state === 'connected' ? null : this.remote.offerCode };
+        if (state === 'connected' || state === 'closed' || state === 'failed') this.closePair();
         this.emit();
       },
       onFix: (f) => {
@@ -122,9 +132,11 @@ export class GpsController {
     });
     this.receiver = r;
     this.browserFix = null;
-    this.remote = { state: 'preparing', offerCode: null, detail: null };
+    this.remote = { ...REMOTE_IDLE, state: 'preparing' };
     this.emit();
-    const code = await r.createOffer();
+    const offer = r.createOffer();
+    void this.openPair(r, newPairing(), offer);
+    const code = await offer;
     if (r === this.receiver) {
       this.remote = { ...this.remote, offerCode: code };
       this.emit();
@@ -143,7 +155,59 @@ export class GpsController {
     const r = this.receiver;
     this.receiver = null;
     r?.close();
-    this.remote = { state: 'idle', offerCode: null, detail: null };
+    this.closePair();
+    this.remote = REMOTE_IDLE;
+  }
+
+  /**
+   * Joins the pairing room of a new link: answers the phone's hello with the offer code and completes the link with
+   * its answer code. When the relay is out of reach the link still works with codes by hand.
+   */
+  private async openPair(r: RemoteGpsReceiver, p: Pairing, offer: Promise<string>): Promise<void> {
+    let ch: PairChannel | null = null;
+    try {
+      ch = await PairChannel.join(
+        p,
+        'emu',
+        (m) => {
+          if (r !== this.receiver || ch !== this.pair) return;
+          if (m.t === 'hello') {
+            offer.then((code) => ch?.send({ t: 'offer', code })).catch(() => {});
+          } else if (m.t === 'answer' && r.state === 'waiting') {
+            r.acceptAnswer(m.code).catch((e: Error) => {
+              if (r !== this.receiver) return;
+              this.remote = { ...this.remote, detail: e.message };
+              this.emit();
+            });
+          }
+        },
+        (reason) => {
+          if (ch !== this.pair) return;
+          this.pair = null;
+          this.remote = { ...this.remote, pairCode: null, pairError: reason };
+          this.emit();
+        },
+      );
+    } catch (e) {
+      if (r !== this.receiver) return;
+      this.remote = { ...this.remote, pairError: (e as Error).message };
+      this.emit();
+      return;
+    }
+    if (r !== this.receiver || r.state === 'connected' || r.state === 'closed' || r.state === 'failed') {
+      ch.close();
+      return;
+    }
+    this.pair = ch;
+    this.remote = { ...this.remote, pairCode: pairingCode(p), pairError: null };
+    this.emit();
+  }
+
+  private closePair(): void {
+    const ch = this.pair;
+    this.pair = null;
+    ch?.close();
+    if (this.remote.pairCode) this.remote = { ...this.remote, pairCode: null };
   }
 
   /** Asks for location access again (call from a click or tap: Safari prompts only then). */

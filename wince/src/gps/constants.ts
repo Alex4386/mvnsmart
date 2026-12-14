@@ -25,3 +25,28 @@ export const REMOTE_GPS_CHANNEL = 'gps';
 
 /** How often the sender repeats its last position, so the receiver's fix does not go stale while standing still. */
 export const REMOTE_RESEND_MS = 1000;
+
+/**
+ * Automatic pairing: the two pages swap their link codes through a public MQTT broker (EMQX's free one), end-to-end
+ * encrypted with a key that only the QR code carries. Once the WebRTC link is up the broker is no longer used.
+ */
+export const PAIR_BROKER_URL = 'wss://broker.emqx.io:8084/mqtt';
+
+/** Topic root of the pairing rooms: `<root>/<room id>/<side>`. */
+export const PAIR_TOPIC_ROOT = 'wce-gps-pair';
+
+/** MQTT keep-alive of the pairing connection, seconds. */
+export const PAIR_KEEPALIVE_S = 60;
+
+/** How long to wait for the broker before falling back to codes by hand. */
+export const PAIR_CONNECT_TIMEOUT_MS = 8000;
+
+/** How often the phone repeats its hello until the emulator page answers with its offer. */
+export const PAIR_HELLO_MS = 2000;
+
+/** Bytes of the random room id and of the AES-GCM key in a pairing code. */
+export const PAIR_ROOM_BYTES = 16;
+export const PAIR_KEY_BYTES = 16;
+
+/** AES-GCM nonce size, bytes (NIST SP 800-38D recommends 96 bits). */
+export const PAIR_IV_BYTES = 12;

@@ -11,13 +11,13 @@ export type SdpKind = 'offer' | 'answer';
 
 const PREFIX: Record<SdpKind, string> = { offer: 'O', answer: 'A' };
 
-function toBase64Url(b: Uint8Array): string {
+export function toBase64Url(b: Uint8Array): string {
   let s = '';
   for (const x of b) s += String.fromCharCode(x);
   return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
-function fromBase64Url(s: string): Uint8Array {
+export function fromBase64Url(s: string): Uint8Array<ArrayBuffer> {
   const b64 = s.replace(/-/g, '+').replace(/_/g, '/');
   const bin = atob(b64 + '='.repeat((4 - (b64.length % 4)) % 4));
   return Uint8Array.from(bin, (c) => c.charCodeAt(0));
@@ -45,13 +45,13 @@ export function decodeSdp(kind: SdpKind, code: string): string {
   return sdp;
 }
 
-/** The sender page's link for an offer code. */
-export function senderLink(base: string, offerCode: string): string {
-  return `${base.replace(/#.*$/, '')}#${REMOTE_GPS_HASH}=${offerCode}`;
+/** The sender page's link for a code: an offer code (codes by hand) or a pairing code (automatic, pairing.ts). */
+export function senderLink(base: string, code: string): string {
+  return `${base.replace(/#.*$/, '')}#${REMOTE_GPS_HASH}=${code}`;
 }
 
-/** The offer code in a page hash (`#gps-send=...`), or null. */
-export function offerFromHash(hash: string): string | null {
+/** The code in a page hash (`#gps-send=...`: an offer or a pairing code), or null. */
+export function codeFromHash(hash: string): string | null {
   const m = new RegExp(`^#${REMOTE_GPS_HASH}=(.+)$`).exec(hash);
   return m ? decodeURIComponent(m[1]) : null;
 }

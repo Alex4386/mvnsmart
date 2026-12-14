@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { decodeSdp, encodeSdp, offerFromHash, parseRemoteMessage, senderLink } from './remote-code';
+import { decodeSdp, encodeSdp, codeFromHash, parseRemoteMessage, senderLink } from './remote-code';
 
 const SDP = [
   'v=0',
@@ -43,9 +43,9 @@ describe('remote GPS codes', () => {
   it('puts the offer in the page hash', () => {
     const link = senderLink('https://example.test/app/?x=1#old', 'Oabc_-');
     expect(link).toBe('https://example.test/app/?x=1#gps-send=Oabc_-');
-    expect(offerFromHash(new URL(link).hash)).toBe('Oabc_-');
-    expect(offerFromHash('#other')).toBeNull();
-    expect(offerFromHash('')).toBeNull();
+    expect(codeFromHash(new URL(link).hash)).toBe('Oabc_-');
+    expect(codeFromHash('#other')).toBeNull();
+    expect(codeFromHash('')).toBeNull();
   });
 
   it('checks channel messages', () => {
