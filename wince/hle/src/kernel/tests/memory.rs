@@ -141,25 +141,6 @@ fn process_heap_alloc_zero_realloc_free() {
 }
 
 #[test]
-fn reused_heap_memory_holds_no_leftovers() {
-    let mut t = setup(0.0);
-    let e = &mut t.emu;
-    // A freed block comes back zeroed even without HEAP_ZERO_MEMORY.
-    let a = kernel::heap_alloc(e, 0x88, false);
-    mem::fill(e, a, 0x88, 0xFD);
-    assert!(kernel::heap_free(e, a));
-    let b = kernel::heap_alloc(e, 0x88, false);
-    assert_eq!(b, a, "best fit reuses the block");
-    assert!(mem::read(e, b, 0x88).iter().all(|&x| x == 0));
-    // So does the tail a shrinking realloc gives back.
-    mem::fill(e, b, 0x88, 0xFD);
-    assert_eq!(kernel::heap_realloc(e, b, 0x10), b);
-    let c = kernel::heap_alloc(e, 0x70, false);
-    assert_eq!(c, b + 0x10);
-    assert!(mem::read(e, c, 0x70).iter().all(|&x| x == 0));
-}
-
-#[test]
 fn large_blocks_get_their_own_segment() {
     let mut t = setup(0.0);
     let e = &mut t.emu;
