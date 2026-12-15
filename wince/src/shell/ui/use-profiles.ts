@@ -8,6 +8,7 @@ import type { ShellController } from '../controller';
 import type { CollectedFolder } from '../mount';
 import { downloadText } from '../profile-file';
 import { pluginCount } from '../host-dlls';
+import { fetchProfileText, profileNameFromUrl, profileUrlFromText } from '../profile-url';
 import { parseProfileFile, parseProfileText, profileFileName, profileToText, type DeviceProfile, type SavedProfile } from '../profiles';
 import type { FoundProfile, MountActions } from './use-mount';
 
@@ -22,7 +23,7 @@ export interface ProfileActions {
   pickImport: () => void;
   importInput: React.RefObject<HTMLInputElement | null>;
   onImportInput: (files: FileList | null) => void;
-  /** Imports a pasted profile (JSON or script); resolves to an error message, or null when it was saved. */
+  /** Imports a pasted profile (JSON, script, or a link to one); resolves to an error message, or null when it was saved. */
   importText: (text: string) => Promise<string | null>;
   exportProfile: (profile: DeviceProfile) => void;
   /** Called by useMount when a mounted folder holds a profile. */
@@ -73,9 +74,20 @@ export function useProfiles(ctrl: ShellController, mount: MountActions): Profile
 
   const importText = useCallback(
     async (text: string) => {
+      // A link (a gist, a raw file) is fetched and imported like its text.
+      const url = profileUrlFromText(text);
+      let fallbackName = 'Pasted profile';
+      if (url) {
+        try {
+          text = await fetchProfileText(url);
+        } catch (e) {
+          return (e as Error).message;
+        }
+        fallbackName = profileNameFromUrl(url) ?? 'Imported profile';
+      }
       const r = await parseProfileText(text);
       if (!r.ok) return r.error;
-      const saved = ctrl.saveProfile(r.profile.name ?? 'Pasted profile', r.profile);
+      const saved = ctrl.saveProfile(r.profile.name ?? fallbackName, r.profile);
       toast.success(`Imported "${saved.name}"`, { action: { label: 'Apply', onClick: () => applySaved(saved) } });
       return null;
     },

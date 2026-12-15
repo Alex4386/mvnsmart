@@ -1,4 +1,4 @@
-/** Imports a profile pasted as text: wince-profile.json, or a profile script (`export default { ... }`). */
+/** Imports a profile pasted as text: wince-profile.json, a profile script (`export default { ... }`), or a link to one. */
 import { ClipboardPaste } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
@@ -30,9 +30,10 @@ export function PasteProfileDialog({ open, profiles, onOpenChange }: { open: boo
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-2xl">
         <DialogHeader>
-          <DialogTitle>Import profile from text</DialogTitle>
+          <DialogTitle>Import profile from text or link</DialogTitle>
           <DialogDescription>
-            Paste a wince-profile.json or a profile script (<code>export default {'{ … }'}</code>). A script runs here when it is
+            Paste a wince-profile.json, a profile script (<code>export default {'{ … }'}</code>), or a link to one (a gist, or any raw file
+            URL). A script runs here when it is
             imported, and its host DLLs run in the emulator worker: paste only code you trust.
           </DialogDescription>
         </DialogHeader>
